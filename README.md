@@ -5,7 +5,6 @@ Application mobile Flutter pour connecter les clients aux artisans qualifiés au
 ## 🚀 Démarrage Rapide
 
 ```bash
-cd mon_artisan_app
 flutter pub get
 flutter run
 ```
@@ -41,15 +40,14 @@ flutter run
 
 ## 📚 Documentation
 
-- [Guide de développement](mon_artisan_app/docs/GUIDE_DEVELOPPEMENT.md)
-- [Configuration Admin](mon_artisan_app/docs/ADMIN_SETUP.md)
-- [Règles de sécurité Firestore](mon_artisan_app/docs/GUIDE_REGLES_SECURITE.md)
-- [Index Firestore requis](mon_artisan_app/docs/FIRESTORE_INDEXES_REQUIRED.md)
+- [Guide de développement](docs/GUIDE_DEVELOPPEMENT.md)
+- [Configuration Admin](docs/ADMIN_SETUP.md)
+- [Règles de sécurité Firestore](docs/GUIDE_REGLES_SECURITE.md)
+- [Index Firestore requis](docs/FIRESTORE_INDEXES_REQUIRED.md)
 
 ## 📦 Build APK
 
 ```bash
-cd mon_artisan_app
 flutter build apk --release --target-platform android-arm,android-arm64
 ```
 

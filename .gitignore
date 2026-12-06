@@ -54,6 +54,8 @@ firebase-debug.log
 
 # API Keys
 **/api_keys.dart
+**/firebase_options.dart
+**/secrets.dart
 
 # APK/IPA builds
 *.apk
