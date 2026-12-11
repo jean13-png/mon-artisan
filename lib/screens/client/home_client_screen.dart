@@ -16,7 +16,7 @@ import '../../providers/commande_provider.dart';
 import '../../widgets/double_tap_to_exit.dart';
 import '../../widgets/location_permission_dialog.dart';
 import '../../widgets/badge_icon.dart';
-import '../../widgets/loading_widget.dart';
+import '../shared/conversations_list_screen.dart';
 
 class HomeClientScreen extends StatefulWidget {
   const HomeClientScreen({super.key});
@@ -31,11 +31,11 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
   String? _selectedQuartier;
   int _unreadNotificationsCount = 0;
   int _unreadMessagesCount = 0;
-  bool _showDailyCTA = false;
-  
+
   // Carousel
   int _currentBannerIndex = 0;
-  final PageController _bannerController = PageController(viewportFraction: 0.88);
+  final PageController _bannerController =
+      PageController(viewportFraction: 0.88);
   Timer? _bannerTimer;
 
   final List<Map<String, String>> _banners = [
@@ -47,7 +47,7 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
     {
       'image': 'assets/images/image2.png',
       'title': 'Un service rapide',
-      'subtitle': 'Intervention rapide et paiement sécurisé',
+      'subtitle': 'Contactez un artisan disponible près de chez vous',
     },
     {
       'image': 'assets/images/image3.png',
@@ -61,26 +61,13 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkLocationPermission();
-      _checkDailyCTA();
       _loadUnreadCounts();
-      
+
       // Charger les commandes du client
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
       if (authProvider.userModel != null) {
-        final commandeProvider =
-            Provider.of<CommandeProvider>(context, listen: false);
-        commandeProvider.loadClientCommandes(authProvider.userModel!.id,
-            forceRefresh: false);
-
-        // M1 — Rafraîchissement automatique des commandes toutes les 15s pour mettre à jour les cartes
-        Timer.periodic(const Duration(seconds: 15), (timer) {
-          if (!mounted) {
-            timer.cancel();
-            return;
-          }
-          commandeProvider.loadClientCommandes(authProvider.userModel!.id,
-              forceRefresh: false);
-        });
+        Provider.of<CommandeProvider>(context, listen: false)
+            .loadClientCommandes(authProvider.userModel!.id);
       }
 
       // Lancer le timer pour le carousel
@@ -106,33 +93,6 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
     _bannerController.dispose();
     _searchController.dispose();
     super.dispose();
-  }
-
-  Future<void> _checkDailyCTA() async {
-    final prefs = await SharedPreferences.getInstance();
-    final now = DateTime.now();
-    final lastShown = prefs.getString('last_daily_cta_date');
-    final today = '${now.year}-${now.month}-${now.day}';
-
-    if (lastShown != today) {
-      if (mounted) {
-        setState(() {
-          _showDailyCTA = true;
-        });
-      }
-    }
-  }
-
-  Future<void> _dismissDailyCTA() async {
-    final prefs = await SharedPreferences.getInstance();
-    final now = DateTime.now();
-    final today = '${now.year}-${now.month}-${now.day}';
-    await prefs.setString('last_daily_cta_date', today);
-    if (mounted) {
-      setState(() {
-        _showDailyCTA = false;
-      });
-    }
   }
 
   Future<void> _loadUnreadCounts() async {
@@ -195,7 +155,9 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
     final user = authProvider.userModel;
 
     if (user == null) {
-      return const LoadingWidget(message: 'Chargement de votre profil...');
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
     }
 
     return DoubleTapToExit(
@@ -237,7 +199,11 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
               icon: Icons.chat_bubble_outline,
               count: _unreadMessagesCount,
               onPressed: () {
-                context.push(AppRouter.conversationsList).then((_) => _loadUnreadCounts());
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => const ConversationsListScreen()),
+                ).then((_) => _loadUnreadCounts());
               },
             ),
             BadgeIcon(
@@ -255,17 +221,6 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
                     break;
                   case 'history':
                     context.push(AppRouter.commandesHistory);
-                    break;
-                  case 'agent':
-                    if (user.isAgent) {
-                      context.push(AppRouter.agentDashboard);
-                    } else if (user.agentStatus == 'pending') {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Votre demande d\'agent est en cours de validation.')),
-                      );
-                    } else {
-                      context.push(AppRouter.becomeAgent);
-                    }
                     break;
                   case 'switch_artisan':
                     context.go(AppRouter.homeArtisan);
@@ -286,8 +241,9 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
                       Icon(Icons.person_outline, color: AppColors.primaryBlue),
                       const SizedBox(width: 8),
                       Text('Modifier mon profil',
-                          style:
-                              TextStyle(color: AppColors.onSurface, fontWeight: FontWeight.w500)),
+                          style: TextStyle(
+                              color: AppColors.onSurface,
+                              fontWeight: FontWeight.w500)),
                     ])),
                 PopupMenuItem(
                     value: 'history',
@@ -295,17 +251,9 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
                       Icon(Icons.history, color: AppColors.primaryBlue),
                       const SizedBox(width: 8),
                       Text('Mes commandes',
-                          style:
-                              TextStyle(color: AppColors.onSurface, fontWeight: FontWeight.w500)),
-                    ])),
-                PopupMenuItem(
-                    value: 'agent',
-                    child: Row(children: [
-                      Icon(user.isAgent ? Icons.dashboard_customize : Icons.business_center, color: AppColors.primaryBlue),
-                      const SizedBox(width: 8),
-                      Text(user.isAgent ? 'Espace Agent' : 'Devenir Agent',
-                          style:
-                              TextStyle(color: AppColors.onSurface, fontWeight: FontWeight.w500)),
+                          style: TextStyle(
+                              color: AppColors.onSurface,
+                              fontWeight: FontWeight.w500)),
                     ])),
                 if (user.isArtisan)
                   PopupMenuItem(
@@ -315,7 +263,8 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
                         const SizedBox(width: 8),
                         Text('Passer en mode Artisan',
                             style: TextStyle(
-                                color: AppColors.onSurface, fontWeight: FontWeight.w500)),
+                                color: AppColors.onSurface,
+                                fontWeight: FontWeight.w500)),
                       ])),
                 PopupMenuItem(
                     value: 'settings',
@@ -323,8 +272,9 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
                       Icon(Icons.settings, color: AppColors.primaryBlue),
                       const SizedBox(width: 8),
                       Text('Paramètres',
-                          style:
-                              TextStyle(color: AppColors.onSurface, fontWeight: FontWeight.w500)),
+                          style: TextStyle(
+                              color: AppColors.onSurface,
+                              fontWeight: FontWeight.w500)),
                     ])),
                 PopupMenuItem(
                     value: 'logout',
@@ -332,8 +282,9 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
                       Icon(Icons.logout, color: AppColors.error),
                       const SizedBox(width: 8),
                       Text('Déconnexion',
-                          style:
-                              TextStyle(color: AppColors.onSurface, fontWeight: FontWeight.w500)),
+                          style: TextStyle(
+                              color: AppColors.onSurface,
+                              fontWeight: FontWeight.w500)),
                     ])),
               ],
             ),
@@ -343,75 +294,6 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // ── CTA Quotidien ─────────────────────────────────────────
-              if (_showDailyCTA)
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: AppColors.accentRed.withOpacity(0.9),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppColors.black.withOpacity(0.1),
-                        blurRadius: 4,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.star, color: AppColors.white, size: 20),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Prêt pour votre projet ?',
-                              style: AppTextStyles.bodyMedium.copyWith(
-                                color: AppColors.white,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            Text(
-                              'Trouvez l\'artisan idéal aujourd\'hui !',
-                              style: AppTextStyles.bodySmall.copyWith(
-                                color: AppColors.white.withOpacity(0.9),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: () {
-                          _dismissDailyCTA();
-                          context.push(AppRouter.searchArtisan);
-                        },
-                        style: TextButton.styleFrom(
-                          backgroundColor: AppColors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        child: Text(
-                          'Chercher',
-                          style: AppTextStyles.bodySmall.copyWith(
-                            color: AppColors.accentRed,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close, color: AppColors.white, size: 18),
-                        onPressed: _dismissDailyCTA,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ],
-                  ),
-                ),
-
               // ── Header + barre de recherche ──────────────────────────
               Container(
                 width: double.infinity,
@@ -427,8 +309,8 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('Bonjour ${user.prenom}',
-                        style: AppTextStyles.h2
-                            .copyWith(color: AppColors.white)),
+                        style:
+                            AppTextStyles.h2.copyWith(color: AppColors.white)),
                     const SizedBox(height: 4),
                     Text(
                       'Quel artisan cherchez-vous aujourd\'hui ?',
@@ -455,8 +337,9 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
                           hintText: 'Maçon, coiffeur, mécanicien...',
                           hintStyle: AppTextStyles.bodyMedium
                               .copyWith(color: AppColors.greyDark),
-                          prefixIcon:
-                              Icon(Icons.search, color: AppColors.greyDark.withValues(alpha: 0.95)),
+                          prefixIcon: Icon(Icons.search,
+                              color:
+                                  AppColors.greyDark.withValues(alpha: 0.95)),
                           suffixIcon: IconButton(
                             icon: const Icon(Icons.tune,
                                 color: AppColors.primaryBlue),
@@ -541,14 +424,14 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
                 child: GridView.builder(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate:
-                      const SliverGridDelegateWithFixedCrossAxisCount(
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: 2,
                     childAspectRatio: 0.95,
                     crossAxisSpacing: 12,
                     mainAxisSpacing: 12,
                   ),
-                  itemCount: metiersData.keys.length > 4 ? 4 : metiersData.keys.length,
+                  itemCount:
+                      metiersData.keys.length > 4 ? 4 : metiersData.keys.length,
                   itemBuilder: (context, index) {
                     final categorie = metiersData.keys.elementAt(index);
                     return _buildCategorieCard(categorie);
@@ -573,9 +456,9 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
     return Consumer<CommandeProvider>(
       builder: (context, provider, child) {
         final activeCommandes = provider.commandes
-            .where((c) => 
-                c.statut != 'validee' && 
-                c.statut != 'annulee' && 
+            .where((c) =>
+                c.statut != 'validee' &&
+                c.statut != 'annulee' &&
                 c.statut != 'refusee' &&
                 c.statut != 'archivee')
             .toList();
@@ -616,11 +499,13 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
                   decoration: BoxDecoration(
                     color: AppColors.white,
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppColors.greyMedium.withValues(alpha: 0.5)),
+                    border: Border.all(
+                        color: AppColors.greyMedium.withValues(alpha: 0.5)),
                   ),
                   child: Column(
                     children: [
-                      Icon(Icons.assignment_outlined, size: 48, color: AppColors.greyDark),
+                      Icon(Icons.assignment_outlined,
+                          size: 48, color: AppColors.greyDark),
                       const SizedBox(height: 12),
                       Text(
                         'Aucune commande pour le moment',
@@ -632,13 +517,14 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
                       ),
                       const SizedBox(height: 16),
                       ElevatedButton(
-                        onPressed: () => context.push(AppRouter.allCategories),
+                        onPressed: () => context.push(AppRouter.searchArtisan),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.primaryBlue,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
                           ),
-                          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 24, vertical: 12),
                         ),
                         child: Text(
                           'Trouver un artisan',
@@ -672,8 +558,6 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
   }
 
   Widget _buildOngoingOrderCard(dynamic commande) {
-    final bool canValidate = commande.statut == 'terminee' && commande.paiementStatut == 'bloque';
-    
     return GestureDetector(
       onTap: () => context.push(AppRouter.commandeDetail, extra: commande),
       child: Container(
@@ -697,7 +581,8 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
             Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
                     color: _getStatusColor(commande.statut).withOpacity(0.1),
                     borderRadius: BorderRadius.circular(6),
@@ -742,7 +627,8 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
             const Spacer(),
             Row(
               children: [
-                const Icon(Icons.access_time, size: 14, color: AppColors.greyDark),
+                const Icon(Icons.access_time,
+                    size: 14, color: AppColors.greyDark),
                 const SizedBox(width: 4),
                 Expanded(
                   child: Text(
@@ -752,128 +638,83 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                Icon(Icons.arrow_forward_ios, size: 12, color: AppColors.primaryBlue),
+                Icon(Icons.arrow_forward_ios,
+                    size: 12, color: AppColors.primaryBlue),
               ],
             ),
-            if (canValidate) ...[
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  onPressed: () => _validerPrestation(commande.id),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.success,
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                  icon: const Icon(Icons.check_circle_outline, size: 18, color: AppColors.white),
-                  label: Text(
-                    'Valider la prestation',
-                    style: AppTextStyles.bodySmall.copyWith(
-                      color: AppColors.white,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ),
-            ],
           ],
         ),
       ),
     );
   }
 
-  Future<void> _validerPrestation(String commandeId) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Valider la prestation', style: AppTextStyles.h3),
-        content: Text(
-          'Confirmez-vous que la prestation a été réalisée de manière satisfaisante ? Le paiement sera débloqué et crédité à l\'artisan.',
-          style: AppTextStyles.bodyMedium,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text('Annuler', style: AppTextStyles.bodyMedium),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.success),
-            child: Text('Valider', style: AppTextStyles.button.copyWith(color: AppColors.white)),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true) return;
-
-    if (!mounted) return;
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => const Center(child: CircularProgressIndicator()),
-    );
-
-    final success = await Provider.of<CommandeProvider>(context, listen: false).validerPrestation(commandeId);
-
-    if (!mounted) return;
-    Navigator.pop(context);
-
-    if (success) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Prestation validée ! Le paiement a été débloqué.'),
-          backgroundColor: AppColors.success,
-        ),
-      );
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(Provider.of<CommandeProvider>(context, listen: false).errorMessage ?? 'Erreur lors de la validation'),
-          backgroundColor: AppColors.error,
-        ),
-      );
-    }
-  }
-
   String _getStatusText(String statut) {
     switch (statut) {
-      case 'en_attente': return 'En attente';
-      case 'acceptee': return 'Acceptée';
-      case 'diagnostic_demande': return 'Diagnostic';
-      case 'diagnostic_paye': return 'Diag. payé';
-      case 'diagnostic_en_cours': return 'En diagnostic';
-      case 'diagnostic_valide': return 'Diag. validé';
-      case 'devis_envoye': return 'Devis reçu';
-      case 'devis_accepte': return 'Devis accepté';
-      case 'devis_post_diagnostic_envoye': return 'Devis final';
-      case 'en_cours': return 'En cours';
-      case 'terminee': return 'À valider';
-      case 'validee': return 'Terminée';
-      case 'annulee': return 'Annulée';
-      case 'refusee': return 'Refusée';
-      default: return statut;
+      case 'en_attente':
+        return 'En attente';
+      case 'acceptee':
+        return 'Acceptée';
+      case 'diagnostic_demande':
+        return 'Diagnostic';
+      case 'diagnostic_paye':
+        return 'Diag. payé';
+      case 'diagnostic_en_cours':
+        return 'En diagnostic';
+      case 'diagnostic_valide':
+        return 'Diag. validé';
+      case 'devis_envoye':
+        return 'Devis reçu';
+      case 'devis_accepte':
+        return 'Devis accepté';
+      case 'devis_post_diagnostic_envoye':
+        return 'Devis final';
+      case 'en_cours':
+        return 'En cours';
+      case 'terminee':
+        return 'À valider';
+      case 'validee':
+        return 'Terminée';
+      case 'annulee':
+        return 'Annulée';
+      case 'refusee':
+        return 'Refusée';
+      default:
+        return statut;
     }
   }
 
   Color _getStatusColor(String statut) {
     switch (statut) {
-      case 'en_attente': return AppColors.warning;
-      case 'acceptee': return AppColors.success;
-      case 'diagnostic_demande': return AppColors.primaryBlue;
-      case 'diagnostic_paye': return AppColors.success;
-      case 'diagnostic_en_cours': return AppColors.primaryBlue;
-      case 'diagnostic_valide': return AppColors.success;
-      case 'devis_envoye': return AppColors.warning;
-      case 'devis_accepte': return AppColors.success;
-      case 'devis_post_diagnostic_envoye': return AppColors.warning;
-      case 'en_cours': return AppColors.primaryBlue;
-      case 'terminee': return AppColors.warning;
-      case 'validee': return AppColors.success;
-      case 'annulee': return AppColors.error;
-      case 'refusee': return AppColors.error;
-      default: return AppColors.greyDark;
+      case 'en_attente':
+        return AppColors.warning;
+      case 'acceptee':
+        return AppColors.success;
+      case 'diagnostic_demande':
+        return AppColors.primaryBlue;
+      case 'diagnostic_paye':
+        return AppColors.success;
+      case 'diagnostic_en_cours':
+        return AppColors.primaryBlue;
+      case 'diagnostic_valide':
+        return AppColors.success;
+      case 'devis_envoye':
+        return AppColors.warning;
+      case 'devis_accepte':
+        return AppColors.success;
+      case 'devis_post_diagnostic_envoye':
+        return AppColors.warning;
+      case 'en_cours':
+        return AppColors.primaryBlue;
+      case 'terminee':
+        return AppColors.warning;
+      case 'validee':
+        return AppColors.success;
+      case 'annulee':
+        return AppColors.error;
+      case 'refusee':
+        return AppColors.error;
+      default:
+        return AppColors.greyDark;
     }
   }
 
@@ -988,9 +829,11 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
                     imageUrl: categoryImageUrl(categorie),
                     fit: BoxFit.cover,
                     placeholder: (_, __) => Icon(categoryIcon(categorie),
-                        color: AppColors.primaryBlue.withOpacity(0.5), size: 30),
+                        color: AppColors.primaryBlue.withOpacity(0.5),
+                        size: 30),
                     errorWidget: (_, __, ___) => Icon(categoryIcon(categorie),
-                        color: AppColors.primaryBlue.withOpacity(0.5), size: 30),
+                        color: AppColors.primaryBlue.withOpacity(0.5),
+                        size: 30),
                   ),
                 ),
               ),
@@ -1109,12 +952,12 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
                               .copyWith(fontWeight: FontWeight.w600)),
                       const SizedBox(height: 8),
                       Autocomplete<String>(
-                        initialValue: TextEditingValue(
-                            text: tempCategorie ?? ''),
+                        initialValue:
+                            TextEditingValue(text: tempCategorie ?? ''),
                         optionsBuilder: (v) => searchCategories(v.text),
                         displayStringForOption: (c) => c,
-                        fieldViewBuilder:
-                            (ctx, ctrl, focus, onSubmit) => TextField(
+                        fieldViewBuilder: (ctx, ctrl, focus, onSubmit) =>
+                            TextField(
                           controller: ctrl,
                           focusNode: focus,
                           decoration: InputDecoration(
@@ -1124,16 +967,14 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
                                 borderRadius: BorderRadius.circular(10)),
                           ),
                         ),
-                        onSelected: (c) =>
-                            setModal(() => tempCategorie = c),
+                        onSelected: (c) => setModal(() => tempCategorie = c),
                         optionsViewBuilder: (ctx, onSel, opts) => Align(
                           alignment: Alignment.topLeft,
                           child: Material(
                             elevation: 4,
                             borderRadius: BorderRadius.circular(8),
                             child: ConstrainedBox(
-                              constraints:
-                                  const BoxConstraints(maxHeight: 200),
+                              constraints: const BoxConstraints(maxHeight: 200),
                               child: ListView(
                                 padding: EdgeInsets.zero,
                                 shrinkWrap: true,
@@ -1164,23 +1005,21 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
                               .copyWith(fontWeight: FontWeight.w600)),
                       const SizedBox(height: 8),
                       Autocomplete<String>(
-                        initialValue:
-                            TextEditingValue(text: tempVille ?? ''),
+                        initialValue: TextEditingValue(text: tempVille ?? ''),
                         optionsBuilder: (v) {
                           if (v.text.isEmpty) return getAllVilles();
                           final q = v.text.toLowerCase();
-                          return getAllVilles().where(
-                              (vi) => vi.toLowerCase().contains(q));
+                          return getAllVilles()
+                              .where((vi) => vi.toLowerCase().contains(q));
                         },
                         displayStringForOption: (v) => v,
-                        fieldViewBuilder:
-                            (ctx, ctrl, focus, onSubmit) => TextField(
+                        fieldViewBuilder: (ctx, ctrl, focus, onSubmit) =>
+                            TextField(
                           controller: ctrl,
                           focusNode: focus,
                           decoration: InputDecoration(
                             hintText: 'Tapez votre ville...',
-                            prefixIcon:
-                                const Icon(Icons.location_city),
+                            prefixIcon: const Icon(Icons.location_city),
                             border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(10)),
                           ),
@@ -1222,21 +1061,17 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
                           isExpanded: true,
                           decoration: InputDecoration(
                             hintText: 'Tous les quartiers',
-                            prefixIcon:
-                                const Icon(Icons.location_on_outlined),
+                            prefixIcon: const Icon(Icons.location_on_outlined),
                             border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(10)),
                           ),
                           items: [
                             const DropdownMenuItem(
-                                value: null,
-                                child: Text('Tous les quartiers')),
+                                value: null, child: Text('Tous les quartiers')),
                             ...getQuartiers(tempVille!).map((q) =>
-                                DropdownMenuItem(
-                                    value: q, child: Text(q))),
+                                DropdownMenuItem(value: q, child: Text(q))),
                           ],
-                          onChanged: (q) =>
-                              setModal(() => tempQuartier = q),
+                          onChanged: (q) => setModal(() => tempQuartier = q),
                         ),
 
                       const SizedBox(height: 20),
@@ -1271,8 +1106,7 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
                         divisions: 19,
                         activeColor: AppColors.primaryBlue,
                         label: '${tempRayon.toInt()} km',
-                        onChanged: (v) =>
-                            setModal(() => tempRayon = v),
+                        onChanged: (v) => setModal(() => tempRayon = v),
                       ),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1318,8 +1152,7 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
                                 .map((e) =>
                                     '${e.key}=${Uri.encodeComponent(e.value)}')
                                 .join('&');
-                            context.push(
-                                '${AppRouter.searchArtisan}?$query');
+                            context.push('${AppRouter.searchArtisan}?$query');
                           },
                           icon: const Icon(Icons.search),
                           label: const Text('Rechercher des artisans'),

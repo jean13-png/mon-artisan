@@ -49,9 +49,8 @@ class _RateArtisanScreenState extends State<RateArtisanScreen> {
       final commandeProvider =
           Provider.of<CommandeProvider>(context, listen: false);
 
-      final success = await commandeProvider.noterArtisan(
+      final success = await commandeProvider.validerPrestation(
         commandeId: widget.commandeId,
-        artisanId: widget.artisanId,
         note: _rating.toDouble(),
         commentaire: _commentController.text.trim(),
       );
@@ -68,7 +67,8 @@ class _RateArtisanScreenState extends State<RateArtisanScreen> {
         } else {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text(commandeProvider.errorMessage ?? 'Erreur lors de l\'envoi'),
+              content: Text(
+                  commandeProvider.errorMessage ?? 'Erreur lors de l\'envoi'),
               backgroundColor: AppColors.error,
             ),
           );
@@ -112,7 +112,7 @@ class _RateArtisanScreenState extends State<RateArtisanScreen> {
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             const SizedBox(height: 24),
-            
+
             // Icône
             Container(
               width: 80,
@@ -127,17 +127,17 @@ class _RateArtisanScreenState extends State<RateArtisanScreen> {
                 color: AppColors.primaryBlue,
               ),
             ),
-            
+
             const SizedBox(height: 16),
-            
+
             Text(
               widget.artisanName,
               style: AppTextStyles.h2,
               textAlign: TextAlign.center,
             ),
-            
+
             const SizedBox(height: 8),
-            
+
             Text(
               'Comment évaluez-vous cette prestation ?',
               style: AppTextStyles.bodyMedium.copyWith(
@@ -145,9 +145,9 @@ class _RateArtisanScreenState extends State<RateArtisanScreen> {
               ),
               textAlign: TextAlign.center,
             ),
-            
+
             const SizedBox(height: 32),
-            
+
             // Étoiles
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -169,9 +169,9 @@ class _RateArtisanScreenState extends State<RateArtisanScreen> {
                 );
               }),
             ),
-            
+
             const SizedBox(height: 16),
-            
+
             if (_rating > 0)
               Text(
                 _getRatingText(_rating),
@@ -180,9 +180,9 @@ class _RateArtisanScreenState extends State<RateArtisanScreen> {
                   fontWeight: FontWeight.w600,
                 ),
               ),
-            
+
             const SizedBox(height: 32),
-            
+
             // Commentaire
             Container(
               padding: const EdgeInsets.all(16),
@@ -211,11 +211,13 @@ class _RateArtisanScreenState extends State<RateArtisanScreen> {
                       ),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(8),
-                        borderSide: const BorderSide(color: AppColors.greyMedium),
+                        borderSide:
+                            const BorderSide(color: AppColors.greyMedium),
                       ),
                       focusedBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(8),
-                        borderSide: const BorderSide(color: AppColors.primaryBlue),
+                        borderSide:
+                            const BorderSide(color: AppColors.primaryBlue),
                       ),
                       contentPadding: const EdgeInsets.all(12),
                     ),
@@ -223,18 +225,27 @@ class _RateArtisanScreenState extends State<RateArtisanScreen> {
                 ],
               ),
             ),
-            
+
             const SizedBox(height: 32),
-            
+
             // Bouton soumettre
             CustomButton(
-              text: _isSubmitting ? 'Envoi en cours...' : 'Envoyer mon avis',
-              onPressed: _isSubmitting 
-                  ? null 
+              text:
+                  _isSubmitting ? 'Validation en cours...' : 'Publier mon avis',
+              onPressed: _isSubmitting
+                  ? null
                   : () {
                       _submitRating();
                     },
               backgroundColor: AppColors.primaryBlue,
+            ),
+            const SizedBox(height: 12),
+            CustomButton(
+              text: 'Passer, merci',
+              onPressed: () => Navigator.pop(context, true),
+              backgroundColor: AppColors.white,
+              textColor: AppColors.primaryBlue,
+              borderColor: AppColors.primaryBlue,
             ),
           ],
         ),

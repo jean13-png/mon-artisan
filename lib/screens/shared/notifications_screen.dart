@@ -8,6 +8,7 @@ import '../../core/routes/app_router.dart';
 import '../../core/services/firestore_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../widgets/loading_widget.dart';
+import '../artisan/commande_detail_screen.dart';
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
@@ -338,14 +339,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             Navigator.pop(context); // Fermer le loader
             
             if (commande != null) {
-              final authProvider = Provider.of<AuthProvider>(context, listen: false);
-              final isArtisan = authProvider.userModel?.role == 'artisan';
-              
-              if (isArtisan) {
-                context.push(AppRouter.commandeDetail, extra: commande);
-              } else {
-                context.push(AppRouter.devisDetail, extra: commande);
-              }
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => CommandeDetailScreen(commande: commande),
+                ),
+              );
             } else {
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(

@@ -36,37 +36,51 @@ class SearchArtisanScreen extends StatefulWidget {
 }
 
 class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
-  String _sortBy = 'distance'; // 'note', 'distance', 'prix'
+  String _sortBy = 'distance'; // 'note' ou 'distance'
   Position? _userPosition;
   bool _isLoadingPosition = false;
 
   // Filtres actifs
   late String? _activeVille;
   late String? _activeQuartier;
+  late String? _activeMetier;
   late int _activeRayon;
+  final TextEditingController _keywordController = TextEditingController();
+  bool _hasSearched = false;
 
   @override
   void initState() {
     super.initState();
     _activeVille = widget.ville;
     _activeQuartier = widget.quartier;
+    _activeMetier = widget.metier;
     _activeRayon = widget.rayon;
+    _keywordController.text = widget.query ?? widget.metier ?? '';
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadUserPosition();
     });
   }
 
+  @override
+  void dispose() {
+    _keywordController.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadUserPosition() async {
     setState(() => _isLoadingPosition = true);
     try {
-      final hasPermission = await GeolocationService.handleLocationPermission(context);
+      final hasPermission =
+          await GeolocationService.handleLocationPermission(context);
       if (hasPermission) {
         final position = await GeolocationService.getCurrentPosition();
+        if (!mounted) return;
         setState(() {
           _userPosition = position;
         });
       } else {
         // Fallback sur la position du profil si GPS refusé
+        if (!mounted) return;
         final authProvider = Provider.of<AuthProvider>(context, listen: false);
         final user = authProvider.userModel;
         if (user != null) {
@@ -91,16 +105,33 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
     } finally {
       if (mounted) {
         setState(() => _isLoadingPosition = false);
-        await _searchArtisans();
+        final shouldSearchInitially = widget.metier != null ||
+            widget.categorie != null ||
+            widget.query != null ||
+            widget.ville != null ||
+            widget.quartier != null;
+        if (shouldSearchInitially) {
+          await _searchArtisans();
+        }
       }
     }
   }
 
   Future<void> _searchArtisans() async {
+    final keyword = _keywordController.text.trim();
+    final metier = _activeMetier;
+    if (keyword.isEmpty && (metier == null || metier.isEmpty)) {
+      setState(() {
+        _hasSearched = false;
+      });
+      return;
+    }
+
+    setState(() => _hasSearched = true);
     final artisanProvider =
         Provider.of<ArtisanProvider>(context, listen: false);
     await artisanProvider.searchArtisans(
-      metier: widget.metier ?? widget.query,
+      metier: metier?.isNotEmpty == true ? metier : keyword,
       categorie: widget.categorie,
       ville: _activeVille,
       quartier: _activeQuartier,
@@ -125,14 +156,18 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
     final sorted = List.from(artisanProvider.artisans);
     if (_sortBy == 'distance' && _userPosition != null) {
       sorted.sort((a, b) {
-        final dA = GeolocationService.calculateDistance(_userPosition!.latitude,
-            _userPosition!.longitude, a.position.latitude, a.position.longitude);
-        final dB = GeolocationService.calculateDistance(_userPosition!.latitude,
-            _userPosition!.longitude, b.position.latitude, b.position.longitude);
+        final dA = GeolocationService.calculateDistance(
+            _userPosition!.latitude,
+            _userPosition!.longitude,
+            a.position.latitude,
+            a.position.longitude);
+        final dB = GeolocationService.calculateDistance(
+            _userPosition!.latitude,
+            _userPosition!.longitude,
+            b.position.latitude,
+            b.position.longitude);
         return dA.compareTo(dB);
       });
-    } else if (_sortBy == 'prix') {
-      sorted.sort((a, b) => a.noteGlobale.compareTo(b.noteGlobale));
     } else {
       sorted.sort((a, b) => b.noteGlobale.compareTo(a.noteGlobale));
     }
@@ -165,6 +200,32 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
             child: Column(
               children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _keywordController,
+                        textInputAction: TextInputAction.search,
+                        onSubmitted: (_) => _searchArtisans(),
+                        decoration: InputDecoration(
+                          hintText: 'Mot-clé ou métier',
+                          prefixIcon: const Icon(Icons.search),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.filled(
+                      onPressed: _searchArtisans,
+                      icon: const Icon(Icons.arrow_forward),
+                      tooltip: 'Rechercher',
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
                 // Chips filtres actifs
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
@@ -197,23 +258,22 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 8),
-                // Tri
-                Row(
-                  children: [
-                    Text('Trier :',
-                        style: AppTextStyles.bodySmall
-                            .copyWith(fontWeight: FontWeight.w600)),
-                    const SizedBox(width: 8),
-                    _sortChip('Note', 'note'),
-                    const SizedBox(width: 6),
-                    if (_userPosition != null) ...[
-                      _sortChip('Distance', 'distance'),
+                if (_hasSearched) ...[
+                  const SizedBox(height: 8),
+                  // Tri
+                  Row(
+                    children: [
+                      Text('Trier :',
+                          style: AppTextStyles.bodySmall
+                              .copyWith(fontWeight: FontWeight.w600)),
+                      const SizedBox(width: 8),
+                      _sortChip('Note', 'note'),
                       const SizedBox(width: 6),
+                      if (_userPosition != null)
+                        _sortChip('Distance', 'distance'),
                     ],
-                    _sortChip('Prix', 'prix'),
-                  ],
-                ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -222,44 +282,77 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
           Expanded(
             child: artisanProvider.isLoading || _isLoadingPosition
                 ? const LoadingWidget(showShimmer: true)
-                : RefreshIndicator(
-                    onRefresh: _searchArtisans,
-                    child: sorted.isEmpty
-                        ? _buildEmptyState()
-                        : ListView.builder(
-                            padding: const EdgeInsets.all(16),
-                            itemCount: sorted.length,
-                            itemBuilder: (context, index) {
-                              final artisan = sorted[index];
-                              final authProvider = Provider.of<AuthProvider>(context, listen: false);
-                              final user = authProvider.userModel;
-                              
-                              // On utilise la position du profil pour le calcul financier et la distance fixe
-                              // pour être cohérent avec CreateCommandeScreen
-                              final referencePos = user?.position ?? (_userPosition != null 
-                                ? GeoPoint(_userPosition!.latitude, _userPosition!.longitude)
-                                : null);
+                : !_hasSearched
+                    ? _buildSearchPrompt()
+                    : RefreshIndicator(
+                        onRefresh: _searchArtisans,
+                        child: sorted.isEmpty
+                            ? _buildEmptyState()
+                            : ListView.builder(
+                                padding: const EdgeInsets.all(16),
+                                itemCount: sorted.length,
+                                itemBuilder: (context, index) {
+                                  final artisan = sorted[index];
+                                  final authProvider =
+                                      Provider.of<AuthProvider>(context,
+                                          listen: false);
+                                  final user = authProvider.userModel;
 
-                              final distance = referencePos != null
-                                  ? GeolocationService.calculateDistance(
-                                      referencePos.latitude,
-                                      referencePos.longitude,
-                                      artisan.position.latitude,
-                                      artisan.position.longitude,
-                                    )
-                                  : null;
-                              return ArtisanCard(
-                                artisan: artisan,
-                                distance: distance,
-                                onTap: () => context.push(
-                                    AppRouter.artisanProfile,
-                                    extra: artisan),
-                              );
-                            },
-                          ),
-                  ),
+                                  // On utilise la position du profil pour le calcul financier et la distance fixe
+                                  // pour être cohérent avec CreateCommandeScreen
+                                  final referencePos = user?.position ??
+                                      (_userPosition != null
+                                          ? GeoPoint(_userPosition!.latitude,
+                                              _userPosition!.longitude)
+                                          : null);
+
+                                  final distance = referencePos != null
+                                      ? GeolocationService.calculateDistance(
+                                          referencePos.latitude,
+                                          referencePos.longitude,
+                                          artisan.position.latitude,
+                                          artisan.position.longitude,
+                                        )
+                                      : null;
+                                  return ArtisanCard(
+                                    artisan: artisan,
+                                    distance: distance,
+                                    onTap: () => context.push(
+                                        AppRouter.artisanProfile,
+                                        extra: artisan),
+                                  );
+                                },
+                              ),
+                      ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildSearchPrompt() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.manage_search, size: 72, color: AppColors.greyMedium),
+            const SizedBox(height: 16),
+            Text(
+              'Que recherchez-vous ?',
+              style: AppTextStyles.h3.copyWith(color: AppColors.greyDark),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Saisissez un métier ou un mot-clé, puis utilisez les filtres pour définir votre distance.',
+              style: AppTextStyles.bodyMedium
+                  .copyWith(color: AppColors.greyMedium),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -272,7 +365,8 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
       decoration: BoxDecoration(
         color: AppColors.primaryBlue.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.primaryBlue.withValues(alpha: 0.28)),
+        border:
+            Border.all(color: AppColors.primaryBlue.withValues(alpha: 0.28)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -312,8 +406,7 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
         child: Text(label,
             style: AppTextStyles.bodySmall.copyWith(
                 color: selected ? AppColors.white : AppColors.greyDark,
-                fontWeight:
-                    selected ? FontWeight.w600 : FontWeight.normal)),
+                fontWeight: selected ? FontWeight.w600 : FontWeight.normal)),
       ),
     );
   }
@@ -399,7 +492,7 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
                         tempRayon = 50;
                       }),
                       child: Text('Réinitialiser',
-                           style: AppTextStyles.bodySmall
+                          style: AppTextStyles.bodySmall
                               .copyWith(color: AppColors.greyDark)),
                     ),
                   ],
@@ -418,8 +511,7 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
                               .copyWith(fontWeight: FontWeight.w600)),
                       const SizedBox(height: 8),
                       Autocomplete<String>(
-                        initialValue:
-                            TextEditingValue(text: tempVille ?? ''),
+                        initialValue: TextEditingValue(text: tempVille ?? ''),
                         optionsBuilder: (v) {
                           if (v.text.isEmpty) return getAllVilles();
                           final q = v.text.toLowerCase();
@@ -472,21 +564,17 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
                           isExpanded: true,
                           decoration: InputDecoration(
                             hintText: 'Tous les quartiers',
-                            prefixIcon:
-                                const Icon(Icons.location_on_outlined),
+                            prefixIcon: const Icon(Icons.location_on_outlined),
                             border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(10)),
                           ),
                           items: [
                             const DropdownMenuItem(
-                                value: null,
-                                child: Text('Tous les quartiers')),
+                                value: null, child: Text('Tous les quartiers')),
                             ...getQuartiers(tempVille!).map((q) =>
-                                DropdownMenuItem(
-                                    value: q, child: Text(q))),
+                                DropdownMenuItem(value: q, child: Text(q))),
                           ],
-                          onChanged: (q) =>
-                              setModal(() => tempQuartier = q),
+                          onChanged: (q) => setModal(() => tempQuartier = q),
                         ),
 
                       const SizedBox(height: 20),
@@ -541,8 +629,7 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppColors.primaryBlue,
                             foregroundColor: AppColors.white,
-                            padding:
-                                const EdgeInsets.symmetric(vertical: 14),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
                             shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(12)),
                           ),

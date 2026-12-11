@@ -32,7 +32,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       setState(() => _isLoading = true);
 
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
-      final success = await authProvider.resetPassword(_emailController.text.trim());
+      final success =
+          await authProvider.resetPassword(_emailController.text.trim());
 
       setState(() => _isLoading = false);
 
@@ -41,7 +42,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(authProvider.errorMessage ?? 'Erreur lors de l\'envoi'),
+            content:
+                Text(authProvider.errorMessage ?? 'Erreur lors de l\'envoi'),
             backgroundColor: AppColors.error,
           ),
         );
@@ -96,9 +98,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
               ),
             ),
           ),
-          
+
           const SizedBox(height: 32),
-          
+
           Text('Mot de passe oublié ?', style: AppTextStyles.h1),
           const SizedBox(height: 8),
           Text(
@@ -107,9 +109,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
               color: AppColors.greyDark,
             ),
           ),
-          
+
           const SizedBox(height: 32),
-          
+
           CustomTextField(
             label: 'Email',
             hint: 'Entrez votre email',
@@ -126,18 +128,18 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
               return null;
             },
           ),
-          
+
           const SizedBox(height: 32),
-          
+
           CustomButton(
             text: 'Envoyer le lien',
             onPressed: _handleResetPassword,
             isLoading: _isLoading,
             backgroundColor: AppColors.primaryBlue,
           ),
-          
+
           const SizedBox(height: 16),
-          
+
           Center(
             child: TextButton(
               onPressed: () => context.go(AppRouter.login),
@@ -160,7 +162,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         const SizedBox(height: 40),
-        
+
         // Icône de succès
         Container(
           width: 120,
@@ -175,9 +177,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             color: AppColors.success,
           ),
         ),
-        
+
         const SizedBox(height: 32),
-        
+
         Text(
           'Email envoyé !',
           style: AppTextStyles.h2.copyWith(
@@ -185,9 +187,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           ),
           textAlign: TextAlign.center,
         ),
-        
+
         const SizedBox(height: 16),
-        
+
         Text(
           'Nous avons envoyé un lien de réinitialisation à',
           style: AppTextStyles.bodyMedium.copyWith(
@@ -195,9 +197,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           ),
           textAlign: TextAlign.center,
         ),
-        
+
         const SizedBox(height: 8),
-        
+
         Text(
           _emailController.text.trim(),
           style: AppTextStyles.bodyMedium.copyWith(
@@ -206,9 +208,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           ),
           textAlign: TextAlign.center,
         ),
-        
+
         const SizedBox(height: 24),
-        
+
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -237,17 +239,17 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             ],
           ),
         ),
-        
+
         const SizedBox(height: 32),
-        
+
         CustomButton(
           text: 'Retour à la connexion',
           onPressed: () => context.go(AppRouter.login),
           backgroundColor: AppColors.primaryBlue,
         ),
-        
+
         const SizedBox(height: 16),
-        
+
         TextButton(
           onPressed: () {
             setState(() => _emailSent = false);

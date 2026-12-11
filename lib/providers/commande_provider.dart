@@ -7,14 +7,13 @@ import '../core/services/firebase_service.dart';
 import '../core/services/firestore_service.dart';
 import '../core/services/notification_service.dart';
 import '../core/services/cloudinary_service.dart';
-import '../core/services/fedapay_service.dart';
-import '../../core/utils/logger.dart';
+import '../core/services/geolocation_service.dart';
 
 class CommandeProvider extends ChangeNotifier {
   List<CommandeModel> _commandes = [];
   bool _isLoading = false;
   String? _errorMessage;
-  
+
   // Pagination
   DocumentSnapshot? _lastDocument;
   bool _hasMore = true;
@@ -27,17 +26,17 @@ class CommandeProvider extends ChangeNotifier {
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
   bool get hasMore => _hasMore;
-  
+
   // Vérifier si une opération est déjà en cours
   bool _isOperationInProgress(String operationKey) {
     return _operationsEnCours.contains(operationKey);
   }
-  
+
   // Verrouiller une opération
   void _lockOperation(String operationKey) {
     _operationsEnCours.add(operationKey);
   }
-  
+
   // Déverrouiller une opération
   void _unlockOperation(String operationKey) {
     _operationsEnCours.remove(operationKey);
@@ -68,7 +67,9 @@ class CommandeProvider extends ChangeNotifier {
     try {
       // Calculer la commission (10%)
       // Si c'est un diagnostic, la base est les frais de déplacement
-      final baseCalcul = typeCommande == 'diagnostic_requis' ? (fraisDeplacement ?? 0.0) : montant;
+      final baseCalcul = typeCommande == 'diagnostic_requis'
+          ? (fraisDeplacement ?? 0.0)
+          : montant;
       final commission = baseCalcul * AppConstants.commissionRate;
       final montantArtisan = baseCalcul - commission;
 
@@ -86,9 +87,12 @@ class CommandeProvider extends ChangeNotifier {
         quartier: quartier,
         dateIntervention: dateIntervention,
         heureIntervention: heureIntervention,
-        statut: typeCommande == 'diagnostic_requis' ? 'diagnostic_demande' : 'en_attente',
+        statut: typeCommande == 'diagnostic_requis'
+            ? 'diagnostic_demande'
+            : 'en_attente',
         montant: montant,
-        fraisDeplacement: fraisDeplacement, // calculé dynamiquement par l'appelant
+        fraisDeplacement:
+            fraisDeplacement, // calculé dynamiquement par l'appelant
         montantDiagnostic: fraisDeplacement, // même valeur, stockée séparément
         fraisDeplacementPayes: false,
         commission: commission,
@@ -102,9 +106,6 @@ class CommandeProvider extends ChangeNotifier {
       final docRef = await FirebaseService.firestore
           .collection('commandes')
           .add(newCommande.toFirestore());
-
-      // Marquer l'artisan comme indisponible IMMÉDIATEMENT
-      await FirestoreService.setArtisanBusy(artisanId, docRef.id);
 
       // Créer une notification pour l'artisan
       await FirestoreService.createNotification({
@@ -129,8 +130,6 @@ class CommandeProvider extends ChangeNotifier {
       return null;
     }
   }
-  
-
 
   // Réinitialiser la pagination
   void resetPagination() {
@@ -141,72 +140,14 @@ class CommandeProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Récupérer toutes les commandes d'un client (pour historique)
-  Future<void> loadAllClientCommandes(String clientId) async {
-    _isLoading = true;
-    _errorMessage = null;
-    _commandes.clear();
-    _hasMore = false;
-    notifyListeners();
-
-    try {
-      final querySnapshot = await FirebaseService.firestore
-          .collection('commandes')
-          .where('clientId', isEqualTo: clientId)
-          .orderBy('createdAt', descending: true)
-          .get();
-
-      _commandes = querySnapshot.docs
-          .map((doc) => CommandeModel.fromFirestore(doc))
-          .toList();
-    } catch (e) {
-      _errorMessage = 'Erreur lors du chargement des commandes';
-      Logger.error('Erreur loadAllClientCommandes', e);
-    } finally {
-      _isLoading = false;
-      notifyListeners();
-    }
-  }
-
-  // Récupérer toutes les commandes d'un artisan (pour historique)
-  Future<void> loadAllArtisanCommandes(String artisanId) async {
-    _isLoading = true;
-    _errorMessage = null;
-    _commandes.clear();
-    _hasMore = false;
-    notifyListeners();
-
-    try {
-      final querySnapshot = await FirebaseService.firestore
-          .collection('commandes')
-          .where('artisanId', isEqualTo: artisanId)
-          .orderBy('createdAt', descending: true)
-          .get();
-
-      _commandes = querySnapshot.docs
-          .map((doc) => CommandeModel.fromFirestore(doc))
-          .toList();
-    } catch (e) {
-      _errorMessage = 'Erreur lors du chargement des commandes';
-      Logger.error('Erreur loadAllArtisanCommandes', e);
-    } finally {
-      _isLoading = false;
-      notifyListeners();
-    }
-  }
-
   // Récupérer les commandes d'un client (paginé)
-  Future<void> loadClientCommandes(String clientId,
-      {bool forceRefresh = true}) async {
-    if (forceRefresh || _commandes.isEmpty) {
-      resetPagination();
-    }
+  Future<void> loadClientCommandes(String clientId) async {
+    resetPagination();
     await _fetchCommandes(
       FirebaseService.firestore
           .collection('commandes')
           .where('clientId', isEqualTo: clientId)
           .orderBy('createdAt', descending: true),
-      isSilent: !forceRefresh && _commandes.isNotEmpty,
     );
   }
 
@@ -223,17 +164,13 @@ class CommandeProvider extends ChangeNotifier {
   }
 
   // Récupérer les commandes d'un artisan (paginé)
-  Future<void> loadArtisanCommandes(String artisanId,
-      {bool forceRefresh = true}) async {
-    if (forceRefresh || _commandes.isEmpty) {
-      resetPagination();
-    }
+  Future<void> loadArtisanCommandes(String artisanId) async {
+    resetPagination();
     await _fetchCommandes(
       FirebaseService.firestore
           .collection('commandes')
           .where('artisanId', isEqualTo: artisanId)
           .orderBy('createdAt', descending: true),
-      isSilent: !forceRefresh && _commandes.isNotEmpty,
     );
   }
 
@@ -250,17 +187,14 @@ class CommandeProvider extends ChangeNotifier {
   }
 
   // Méthode générique de récupération paginée
-  Future<void> _fetchCommandes(Query query,
-      {bool isLoadMore = false, bool isSilent = false}) async {
-    if (!isSilent) {
-      _isLoading = true;
-      _errorMessage = null;
-      notifyListeners();
-    }
+  Future<void> _fetchCommandes(Query query, {bool isLoadMore = false}) async {
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
 
     try {
       Query paginatedQuery = query.limit(_limit);
-      
+
       if (isLoadMore && _lastDocument != null) {
         paginatedQuery = paginatedQuery.startAfterDocument(_lastDocument!);
       }
@@ -273,7 +207,7 @@ class CommandeProvider extends ChangeNotifier {
 
       if (querySnapshot.docs.isNotEmpty) {
         _lastDocument = querySnapshot.docs.last;
-        
+
         final newCommandes = querySnapshot.docs
             .map((doc) => CommandeModel.fromFirestore(doc))
             .toList();
@@ -288,33 +222,20 @@ class CommandeProvider extends ChangeNotifier {
         _hasMore = false;
       }
 
-      if (!isSilent || _isLoading) {
-        _isLoading = false;
-        notifyListeners();
-      }
+      _isLoading = false;
+      notifyListeners();
     } catch (e) {
-      Logger.log('[ERROR] Erreur _fetchCommandes: $e');
-      if (!isSilent) {
-        _isLoading = false;
-        _errorMessage = 'Erreur lors du chargement des commandes. Vérifiez vos index Firestore.';
-        notifyListeners();
-      }
+      print('[ERROR] Erreur _fetchCommandes: $e');
+      _isLoading = false;
+      _errorMessage =
+          'Erreur lors du chargement des commandes. Vérifiez vos index Firestore.';
+      notifyListeners();
     }
   }
 
   // Mettre à jour le statut d'une commande
-  /// Mettre à jour le statut d'une commande avec gestion de la disponibilité artisan
   Future<bool> updateCommandeStatut(String commandeId, String newStatut) async {
     try {
-      // Récupérer la commande actuelle pour connaître l'artisan
-      final doc = await FirebaseService.firestore
-          .collection('commandes')
-          .doc(commandeId)
-          .get();
-      
-      if (!doc.exists) return false;
-      final commande = CommandeModel.fromFirestore(doc);
-
       await FirebaseService.firestore
           .collection('commandes')
           .doc(commandeId)
@@ -322,17 +243,6 @@ class CommandeProvider extends ChangeNotifier {
         'statut': newStatut,
         'updatedAt': Timestamp.now(),
       });
-
-      // ✅ Gestion centralisée de la disponibilité
-      // Si la commande est terminée, annulée ou refusée, on libère l'artisan
-      final statusDeLiberation = ['terminee', 'annulee', 'refusee', 'devis_refuse', 'validee'];
-      if (statusDeLiberation.contains(newStatut)) {
-        await FirestoreService.setArtisanAvailable(commande.artisanId);
-      } 
-      // Si la commande repasse en "en cours" ou "acceptee", on s'assure qu'il est occupé
-      else if (['en_cours', 'acceptee', 'devis_accepte'].contains(newStatut)) {
-        await FirestoreService.setArtisanBusy(commande.artisanId, commandeId);
-      }
 
       // Mettre à jour localement
       final index = _commandes.indexWhere((c) => c.id == commandeId);
@@ -346,7 +256,7 @@ class CommandeProvider extends ChangeNotifier {
 
       return true;
     } catch (e) {
-      _errorMessage = 'Erreur lors de la mise à jour du statut: $e';
+      _errorMessage = 'Erreur lors de la mise à jour du statut';
       notifyListeners();
       return false;
     }
@@ -355,38 +265,50 @@ class CommandeProvider extends ChangeNotifier {
   // Accepter une commande (artisan)
   Future<bool> accepterCommande(String commandeId) async {
     try {
-      // Récupérer la commande pour obtenir le clientId
-      final commandeDoc = await FirebaseService.firestore
-          .collection('commandes')
-          .doc(commandeId)
-          .get();
-      
-      if (!commandeDoc.exists) {
-        _errorMessage = 'Commande introuvable';
-        notifyListeners();
-        return false;
-      }
-      
-      final commande = CommandeModel.fromFirestore(commandeDoc);
-      
-      final newStatut = commande.typeCommande == 'diagnostic_requis' 
-          ? 'diagnostic_acceptee' 
-          : 'acceptee';
-      
-      await FirebaseService.firestore
-          .collection('commandes')
-          .doc(commandeId)
-          .update({
-        'statut': newStatut,
-        'acceptedAt': Timestamp.now(),
-        'updatedAt': Timestamp.now(),
-      });
+      final commandeRef =
+          FirebaseService.firestore.collection('commandes').doc(commandeId);
+      late CommandeModel commande;
 
-      await FirebaseService.artisansCollection
-          .doc(commande.artisanId)
-          .update({
-        'nombreCommandes': FieldValue.increment(1),
-        'updatedAt': Timestamp.now(),
+      await FirebaseService.firestore.runTransaction((transaction) async {
+        final commandeSnapshot = await transaction.get(commandeRef);
+        if (!commandeSnapshot.exists) throw StateError('Commande introuvable');
+
+        final data = commandeSnapshot.data() as Map<String, dynamic>;
+        commande = CommandeModel.fromFirestore(commandeSnapshot);
+        if (data['statut'] != 'en_attente') {
+          throw StateError('Cette commande n’est plus disponible');
+        }
+
+        final artisanRef = FirebaseService.firestore
+            .collection('artisans')
+            .doc(data['artisanId'] as String);
+        final artisanSnapshot = await transaction.get(artisanRef);
+        if (!artisanSnapshot.exists)
+          throw StateError('Profil artisan introuvable');
+
+        final artisan = artisanSnapshot.data()!;
+        final quota = (artisan['prestationsRestantes'] as num?)?.toInt() ??
+            AppConstants.prestationsInitialesArtisan;
+        if (quota <= 0) throw StateError('Votre quota est épuisé');
+        if (artisan['disponibilite'] != true ||
+            artisan['commandeEnCours'] != null) {
+          throw StateError('Vous avez déjà une intervention en cours');
+        }
+
+        final now = Timestamp.now();
+        transaction.update(commandeRef, {
+          'statut': 'acceptee',
+          'acceptedAt': now,
+          'updatedAt': now,
+        });
+        transaction.update(artisanRef, {
+          'disponibilite': false,
+          'commandeEnCours': commandeId,
+          'raisonIndisponibilite': 'commande_en_cours',
+          'dateDebutIndisponibilite': now,
+          'prestationsRestantes': quota,
+          'updatedAt': now,
+        });
       });
 
       // Créer une notification pour le client
@@ -408,7 +330,9 @@ class CommandeProvider extends ChangeNotifier {
 
       return true;
     } catch (e) {
-      _errorMessage = 'Erreur lors de l\'acceptation de la commande';
+      _errorMessage = e is StateError
+          ? e.message.toString()
+          : 'Erreur lors de l\'acceptation de la commande';
       notifyListeners();
       return false;
     }
@@ -435,6 +359,10 @@ class CommandeProvider extends ChangeNotifier {
       }
 
       final commande = CommandeModel.fromFirestore(commandeDoc);
+      if (commande.statut != 'en_attente' ||
+          FirebaseService.auth.currentUser?.uid != commande.artisanId) {
+        throw StateError('Cette demande ne peut plus être refusée');
+      }
 
       await FirebaseService.firestore
           .collection('commandes')
@@ -444,9 +372,6 @@ class CommandeProvider extends ChangeNotifier {
         'motifRefus': raison,
         'updatedAt': Timestamp.now(),
       });
-
-      // ✅ Libérer l'artisan quand il refuse une commande
-      await FirestoreService.setArtisanAvailable(commande.artisanId);
 
       // Notifier le client
       await FirestoreService.createNotification({
@@ -462,7 +387,9 @@ class CommandeProvider extends ChangeNotifier {
       return true;
     } catch (e) {
       _isLoading = false;
-      _errorMessage = 'Erreur lors du refus de la commande';
+      _errorMessage = e is StateError
+          ? e.message.toString()
+          : 'Erreur lors du refus de la commande';
       notifyListeners();
       return false;
     }
@@ -470,7 +397,54 @@ class CommandeProvider extends ChangeNotifier {
 
   // Marquer une commande comme terminée (artisan)
   Future<bool> terminerCommande(String commandeId) async {
-    return updateCommandeStatut(commandeId, 'terminee');
+    try {
+      // Récupérer la commande pour obtenir le clientId
+      final commandeDoc = await FirebaseService.firestore
+          .collection('commandes')
+          .doc(commandeId)
+          .get();
+
+      if (!commandeDoc.exists) {
+        _errorMessage = 'Commande introuvable';
+        notifyListeners();
+        return false;
+      }
+
+      final commande = CommandeModel.fromFirestore(commandeDoc);
+
+      await FirebaseService.firestore
+          .collection('commandes')
+          .doc(commandeId)
+          .update({
+        'statut': 'terminee',
+        'completedAt': Timestamp.now(),
+        'updatedAt': Timestamp.now(),
+      });
+
+      // Créer une notification pour le client
+      await FirestoreService.createNotification({
+        'userId': commande.clientId,
+        'type': 'commande_terminee',
+        'titre': 'Prestation terminée',
+        'message':
+            'L\'artisan a terminé votre prestation. N\'oubliez pas de le noter !',
+        'data': {
+          'commandeId': commandeId,
+          'metier': commande.metier,
+        },
+      });
+
+      // Notification locale
+      await NotificationService.showPrestationCompletedNotification(
+        artisanName: 'L\'artisan',
+      );
+
+      return true;
+    } catch (e) {
+      _errorMessage = 'Erreur lors de la finalisation de la commande';
+      notifyListeners();
+      return false;
+    }
   }
 
   void clearError() {
@@ -486,39 +460,15 @@ class CommandeProvider extends ChangeNotifier {
           .collection('commandes')
           .doc(commandeId)
           .get();
-      
+
       if (!commandeDoc.exists) {
         _errorMessage = 'Commande introuvable';
         notifyListeners();
         return false;
       }
-      
+
       final commande = CommandeModel.fromFirestore(commandeDoc);
-      
-      // Rembourser via FedaPay si un ID de transaction est disponible
-      String? transactionId = commande.fedapayTransactionId;
-      double montantRemboursement = commande.montant;
-      
-      if (commande.fedapayTransactionIdDiagnostic != null && commande.fedapayTransactionId == null) {
-        transactionId = commande.fedapayTransactionIdDiagnostic;
-        montantRemboursement = commande.montantDiagnostic ?? commande.montant;
-      } else if (commande.fedapayTransactionIdDeplacement != null && commande.fedapayTransactionId == null) {
-        transactionId = commande.fedapayTransactionIdDeplacement;
-        montantRemboursement = commande.fraisDeplacement ?? commande.montant;
-      }
-      
-      if (transactionId != null && transactionId.isNotEmpty) {
-        try {
-          await FedaPayService.refundTransaction(
-            transactionId: transactionId,
-            amount: montantRemboursement,
-            reason: raison,
-          );
-        } catch (e) {
-          Logger.log('[WARNING] Remboursement FedaPay échoué, on continue pour mettre à jour le statut local: $e');
-        }
-      }
-      
+
       // Mettre à jour le statut
       await FirebaseService.firestore
           .collection('commandes')
@@ -530,7 +480,7 @@ class CommandeProvider extends ChangeNotifier {
         'updatedAt': Timestamp.now(),
       });
 
-      // Libérer l'artisan lors d'un remboursement
+      // M10 — Libérer l'artisan lors d'un remboursement
       await FirestoreService.setArtisanAvailable(commande.artisanId);
 
       // Créer une notification pour le client
@@ -538,7 +488,8 @@ class CommandeProvider extends ChangeNotifier {
         'userId': commande.clientId,
         'type': 'remboursement',
         'titre': 'Remboursement effectué',
-        'message': 'Votre commande a été annulée et vous avez été remboursé de ${commande.montant.toStringAsFixed(0)} FCFA.',
+        'message':
+            'Votre commande a été annulée et vous avez été remboursé de ${commande.montant.toStringAsFixed(0)} FCFA.',
         'data': {
           'commandeId': commandeId,
           'montant': commande.montant,
@@ -554,34 +505,38 @@ class CommandeProvider extends ChangeNotifier {
   }
 
   // Uploader des photos vers Cloudinary
-  Future<List<String>> uploadPhotos(List<String> photoPaths, String commandeId) async {
+  Future<List<String>> uploadPhotos(
+      List<String> photoPaths, String commandeId) async {
     List<String> uploadedUrls = [];
-    
+
     try {
       for (int i = 0; i < photoPaths.length; i++) {
         final file = File(photoPaths[i]);
-        
+
         if (!await file.exists()) {
-          Logger.log('[ERROR] Fichier introuvable: ${photoPaths[i]}');
+          print('[ERROR] Fichier introuvable: ${photoPaths[i]}');
           continue;
         }
-        
+
         // Upload vers Cloudinary
         final folder = 'commandes/$commandeId';
         final url = await CloudinaryService.uploadImage(photoPaths[i], folder);
         uploadedUrls.add(url);
-        
-        Logger.log('[SUCCESS] Photo ${i + 1} uploadée: $url');
+
+        print('[SUCCESS] Photo ${i + 1} uploadée: $url');
       }
-      
+
       return uploadedUrls;
     } catch (e) {
-      Logger.log('[ERROR] Erreur upload photos: $e');
+      print('[ERROR] Erreur upload photos: $e');
       throw Exception('Erreur lors de l\'upload des photos');
     }
   }
 
-
+  // M1 — Déléguer à GeolocationService (source unique de vérité)
+  double calculateDistance(double lat1, double lon1, double lat2, double lon2) {
+    return GeolocationService.calculateDistance(lat1, lon1, lat2, lon2);
+  }
 
   // Envoyer un devis (artisan)
   Future<bool> envoyerDevis({
@@ -593,38 +548,38 @@ class CommandeProvider extends ChangeNotifier {
     // ✅ IDEMPOTENCE: Vérifier si l'opération est déjà en cours
     final operationKey = 'devis_$commandeId';
     if (_isOperationInProgress(operationKey)) {
-      Logger.log('[WARNING] Envoi de devis déjà en cours pour $commandeId');
+      print('[WARNING] Envoi de devis déjà en cours pour $commandeId');
       return false;
     }
-    
+
     // Verrouiller l'opération
     _lockOperation(operationKey);
-    
+
     try {
       // Récupérer la commande pour obtenir le clientId
       final commandeDoc = await FirebaseService.firestore
           .collection('commandes')
           .doc(commandeId)
           .get();
-      
+
       if (!commandeDoc.exists) {
         _errorMessage = 'Commande introuvable';
         notifyListeners();
         return false;
       }
-      
+
       final commande = CommandeModel.fromFirestore(commandeDoc);
-      
+
       // ✅ IDEMPOTENCE: Vérifier si un devis a déjà été envoyé
       if (commande.statut == 'devis_envoye' || commande.montantDevis != null) {
-        Logger.log('[INFO] Devis déjà envoyé pour $commandeId');
+        print('[INFO] Devis déjà envoyé pour $commandeId');
         return true; // Retourner succès car déjà fait
       }
-      
+
       // Calculer la commission (10%)
       final commission = montantDevis * 0.10;
       final montantArtisan = montantDevis - commission;
-      
+
       // Mettre à jour la commande avec le devis
       await FirebaseService.firestore
           .collection('commandes')
@@ -645,69 +600,25 @@ class CommandeProvider extends ChangeNotifier {
         'userId': commande.clientId,
         'type': 'devis_recu',
         'titre': 'Devis reçu !',
-        'message': 'L\'artisan vous a envoyé un devis de ${montantDevis.toStringAsFixed(0)} FCFA',
+        'message':
+            'L\'artisan vous a envoyé un devis de ${montantDevis.toStringAsFixed(0)} FCFA',
         'data': {
           'commandeId': commandeId,
           'montantDevis': montantDevis,
           'distanceKm': distanceKm,
         },
-        'commandeId': commandeId,
       });
 
-      Logger.log('[SUCCESS] Devis envoyé avec succès');
+      print('[SUCCESS] Devis envoyé avec succès');
       return true;
     } catch (e) {
-      Logger.log('[ERROR] Erreur envoi devis: $e');
+      print('[ERROR] Erreur envoi devis: $e');
       _errorMessage = 'Erreur lors de l\'envoi du devis';
       notifyListeners();
       return false;
     } finally {
       // ✅ IDEMPOTENCE: Toujours déverrouiller
       _unlockOperation(operationKey);
-    }
-  }
-
-  // Modifier un devis (artisan)
-  Future<bool> modifierDevis({
-    required String commandeId,
-    required double montantDevis,
-    required String messageDevis,
-  }) async {
-    try {
-      // Calculer la commission (10%)
-      final commission = montantDevis * 0.10;
-      final montantArtisan = montantDevis - commission;
-
-      await FirebaseService.firestore
-          .collection('commandes')
-          .doc(commandeId)
-          .update({
-        'montantDevis': montantDevis,
-        'messageDevis': messageDevis,
-        'commission': commission,
-        'montantArtisan': montantArtisan,
-        'updatedAt': Timestamp.now(),
-      });
-
-      // Notification pour le client
-      final commandeDoc = await FirebaseService.firestore.collection('commandes').doc(commandeId).get();
-      if (commandeDoc.exists) {
-        final commande = CommandeModel.fromFirestore(commandeDoc);
-        await FirestoreService.createNotification({
-          'userId': commande.clientId,
-          'type': 'devis_modifie',
-          'titre': 'Devis modifié',
-          'message': 'L\'artisan a modifié son devis. Nouveau montant : ${montantDevis.toStringAsFixed(0)} FCFA',
-          'data': {'commandeId': commandeId},
-        });
-      }
-
-      return true;
-    } catch (e) {
-      Logger.log('[ERROR] Erreur modification devis: $e');
-      _errorMessage = 'Erreur lors de la modification du devis';
-      notifyListeners();
-      return false;
     }
   }
 
@@ -719,15 +630,24 @@ class CommandeProvider extends ChangeNotifier {
 
     try {
       final commandeDoc = await FirebaseService.firestore
-          .collection('commandes').doc(commandeId).get();
-      if (!commandeDoc.exists) { _errorMessage = 'Commande introuvable'; notifyListeners(); return false; }
+          .collection('commandes')
+          .doc(commandeId)
+          .get();
+      if (!commandeDoc.exists) {
+        _errorMessage = 'Commande introuvable';
+        notifyListeners();
+        return false;
+      }
 
       final commande = CommandeModel.fromFirestore(commandeDoc);
 
       // Idempotence
       if (commande.diagnosticValideArtisan) return true;
 
-      await FirebaseService.firestore.collection('commandes').doc(commandeId).update({
+      await FirebaseService.firestore
+          .collection('commandes')
+          .doc(commandeId)
+          .update({
         'diagnosticValideArtisan': true,
         'dateDiagnosticValide': Timestamp.now(),
         'statut': 'diagnostic_valide',
@@ -735,10 +655,13 @@ class CommandeProvider extends ChangeNotifier {
       });
 
       // ✅ Si les frais de déplacement ont été payés (bloqués), on les crédite à l'artisan
-      if (commande.fraisDeplacementPayes == true && commande.montantDiagnostic != null) {
+      if (commande.fraisDeplacementPayes == true &&
+          commande.montantDiagnostic != null) {
         // Pour les frais de déplacement, on crédite le montant net à l'artisan
-        await FirestoreService.crediterArtisan(commande.artisanId, commande.montantDiagnostic!);
-        Logger.log('[SUCCESS] Frais de diagnostic (${commande.montantDiagnostic} FCFA) crédités à l\'artisan');
+        await FirestoreService.crediterArtisan(
+            commande.artisanId, commande.montantDiagnostic!);
+        print(
+            '[SUCCESS] Frais de diagnostic (${commande.montantDiagnostic} FCFA) crédités à l\'artisan');
       }
 
       // Notifier le client
@@ -746,7 +669,8 @@ class CommandeProvider extends ChangeNotifier {
         'userId': commande.clientId,
         'type': 'diagnostic_valide',
         'titre': 'Diagnostic effectué',
-        'message': 'L\'artisan est arrivé et a effectué le diagnostic. Un devis vous sera envoyé prochainement.',
+        'message':
+            'L\'artisan est arrivé et a effectué le diagnostic. Un devis vous sera envoyé prochainement.',
         'data': {'commandeId': commandeId},
       });
 
@@ -773,8 +697,14 @@ class CommandeProvider extends ChangeNotifier {
 
     try {
       final commandeDoc = await FirebaseService.firestore
-          .collection('commandes').doc(commandeId).get();
-      if (!commandeDoc.exists) { _errorMessage = 'Commande introuvable'; notifyListeners(); return false; }
+          .collection('commandes')
+          .doc(commandeId)
+          .get();
+      if (!commandeDoc.exists) {
+        _errorMessage = 'Commande introuvable';
+        notifyListeners();
+        return false;
+      }
 
       final commande = CommandeModel.fromFirestore(commandeDoc);
 
@@ -782,16 +712,23 @@ class CommandeProvider extends ChangeNotifier {
       final montantArtisanDevis = montantDevis - commissionDevis;
 
       // Calculer le nouveau total (Diagnostic déjà payé + Devis final)
-      final nouveauMontantTotal = (commande.montantDiagnostic ?? 0.0) + montantDevis;
-      final nouvelleCommissionTotale = commande.commission + commissionDevis;
-      final nouveauMontantArtisanTotal = commande.montantArtisan + montantArtisanDevis;
+      final nouveauMontantTotal =
+          (commande.montantDiagnostic ?? 0.0) + montantDevis;
+      final nouvelleCommissionTotale =
+          (commande.commission ?? 0.0) + commissionDevis;
+      final nouveauMontantArtisanTotal =
+          (commande.montantArtisan ?? 0.0) + montantArtisanDevis;
 
-      await FirebaseService.firestore.collection('commandes').doc(commandeId).update({
+      await FirebaseService.firestore
+          .collection('commandes')
+          .doc(commandeId)
+          .update({
         'montantDevis': montantDevis,
         'descriptionProbleme': descriptionProbleme,
         'justificationMontant': justificationMontant,
         'statut': 'devis_post_diagnostic_envoye',
-        'montant': nouveauMontantTotal, // Le montant total de la commande inclut maintenant le devis
+        'montant':
+            nouveauMontantTotal, // Le montant total de la commande inclut maintenant le devis
         'commission': nouvelleCommissionTotale,
         'montantArtisan': nouveauMontantArtisanTotal,
         'dateDevis': Timestamp.now(),
@@ -803,7 +740,8 @@ class CommandeProvider extends ChangeNotifier {
         'userId': commande.clientId,
         'type': 'devis_post_diagnostic',
         'titre': 'Devis reçu !',
-        'message': 'L\'artisan vous a envoyé un devis de ${montantDevis.toStringAsFixed(0)} FCFA après diagnostic.',
+        'message':
+            'L\'artisan vous a envoyé un devis de ${montantDevis.toStringAsFixed(0)} FCFA après diagnostic.',
         'data': {
           'commandeId': commandeId,
           'montantDevis': montantDevis,
@@ -812,7 +750,6 @@ class CommandeProvider extends ChangeNotifier {
 
       return true;
     } catch (e) {
-      Logger.log('[ERROR] Erreur envoi devis post-diagnostic: $e');
       _errorMessage = 'Erreur lors de l\'envoi du devis post-diagnostic: $e';
       notifyListeners();
       return false;
@@ -821,264 +758,77 @@ class CommandeProvider extends ChangeNotifier {
     }
   }
 
-  // Modifier un devis post-diagnostic (artisan)
-  Future<bool> modifierDevisPostDiagnostic({
-    required String commandeId,
-    required double montantDevis,
-    required String descriptionProbleme,
-    String? justificationMontant,
-  }) async {
-    try {
-      final commandeDoc = await FirebaseService.firestore
-          .collection('commandes').doc(commandeId).get();
-      if (!commandeDoc.exists) return false;
-      final commande = CommandeModel.fromFirestore(commandeDoc);
-
-      final commissionDevis = montantDevis * AppConstants.commissionRate;
-
-      // Recalculer les totaux (Diagnostic déjà payé + Nouveau devis)
-      final nouveauMontantTotal = (commande.montantDiagnostic ?? 0.0) + montantDevis;
-      
-      // On repart de la commission de base (diagnostic) et on ajoute la nouvelle commission sur le devis
-      // Note: On suppose que commande.commission contient déjà la commission sur le diagnostic
-      // mais attention au cumul si on modifie plusieurs fois.
-      // Idéalement, on recalcule tout proprement :
-      final commissionDiagnostic = (commande.montantDiagnostic ?? 0.0) * AppConstants.commissionRate;
-      final nouvelleCommissionTotale = commissionDiagnostic + commissionDevis;
-      final nouveauMontantArtisanTotal = nouveauMontantTotal - nouvelleCommissionTotale;
-
-      await FirebaseService.firestore.collection('commandes').doc(commandeId).update({
-        'montantDevis': montantDevis,
-        'descriptionProbleme': descriptionProbleme,
-        'justificationMontant': justificationMontant,
-        'montant': nouveauMontantTotal,
-        'commission': nouvelleCommissionTotale,
-        'montantArtisan': nouveauMontantArtisanTotal,
-        'updatedAt': Timestamp.now(),
-      });
-
-      // Notification pour le client
-      await FirestoreService.createNotification({
-        'userId': commande.clientId,
-        'type': 'devis_modifie',
-        'titre': 'Devis post-diagnostic modifié',
-        'message': 'L\'artisan a mis à jour le devis après diagnostic.',
-        'data': {'commandeId': commandeId},
-      });
-
-      return true;
-    } catch (e) {
-      Logger.log('[ERROR] Erreur modification devis post-diagnostic: $e');
-      _errorMessage = 'Erreur lors de la modification du devis';
-      notifyListeners();
-      return false;
-    }
-  }
-
-  // Accepter un devis (client)
-  Future<bool> accepterDevis(String commandeId) async {
-    // ✅ IDEMPOTENCE: Vérifier si l'opération est déjà en cours
-    final operationKey = 'accepter_devis_$commandeId';
-    if (_isOperationInProgress(operationKey)) {
-      Logger.log('[WARNING] Acceptation de devis déjà en cours pour $commandeId');
-      return false;
-    }
-    
-    // Verrouiller l'opération
-    _lockOperation(operationKey);
-    
-    try {
-      // Récupérer la commande
-      final commandeDoc = await FirebaseService.firestore
-          .collection('commandes')
-          .doc(commandeId)
-          .get();
-      
-      if (!commandeDoc.exists) {
-        _errorMessage = 'Commande introuvable';
-        notifyListeners();
-        return false;
-      }
-      
-      final commande = CommandeModel.fromFirestore(commandeDoc);
-      
-      if (commande.montantDevis == null) {
-        _errorMessage = 'Aucun devis disponible';
-        notifyListeners();
-        return false;
-      }
-      
-      // ✅ IDEMPOTENCE: Vérifier si déjà accepté
-      if (commande.statut == 'devis_accepte' || commande.dateAcceptationDevis != null) {
-        Logger.log('[INFO] Devis déjà accepté pour $commandeId');
-        return true; // Retourner succès car déjà fait
-      }
-      
-      // Mettre à jour la commande
-      final nouveauStatut = commande.statut == 'devis_post_diagnostic_envoye' 
-          ? 'devis_post_diagnostic_accepte' 
-          : 'devis_accepte';
-
-      // Le montant est déjà mis à jour de manière cumulative dans soumettreDevisPostDiagnostic
-      // On ne le met à jour ici que si c'est une commande classique (non diagnostic)
-      final mapUpdate = {
-        'dateAcceptationDevis': Timestamp.now(),
-        'statut': nouveauStatut,
-        'updatedAt': Timestamp.now(),
-      };
-      
-      if (commande.typeCommande != 'diagnostic_requis') {
-        mapUpdate['montant'] = commande.montantDevis!;
-      }
-
-      await FirebaseService.firestore
-          .collection('commandes')
-          .doc(commandeId)
-          .update(mapUpdate);
-
-      // Créer une notification pour l'artisan
-      await FirestoreService.createNotification({
-        'userId': commande.artisanId,
-        'type': 'devis_accepte',
-        'titre': 'Devis accepté !',
-        'message': 'Le client a accepté votre devis de ${commande.montantDevis!.toStringAsFixed(0)} FCFA',
-        'data': {
-          'commandeId': commandeId,
-          'montant': commande.montantDevis,
-        },
-      });
-
-      Logger.log('[SUCCESS] Devis accepté');
-      return true;
-    } catch (e) {
-      Logger.log('[ERROR] Erreur acceptation devis: $e');
-      _errorMessage = 'Erreur lors de l\'acceptation du devis';
-      notifyListeners();
-      return false;
-    } finally {
-      // ✅ IDEMPOTENCE: Toujours déverrouiller
-      _unlockOperation(operationKey);
-    }
-  }
-
-  // Refuser un devis (client)
-  Future<bool> refuserDevis(String commandeId, String? raison) async {
-    try {
-      // Récupérer la commande
-      final commandeDoc = await FirebaseService.firestore
-          .collection('commandes')
-          .doc(commandeId)
-          .get();
-      
-      if (!commandeDoc.exists) {
-        _errorMessage = 'Commande introuvable';
-        notifyListeners();
-        return false;
-      }
-      
-      final commande = CommandeModel.fromFirestore(commandeDoc);
-      
-      // Mettre à jour la commande
-      await FirebaseService.firestore
-          .collection('commandes')
-          .doc(commandeId)
-          .update({
-        'statut': 'devis_refuse',
-        'commentaireClient': raison,
-        'updatedAt': Timestamp.now(),
-      });
-
-      // Créer une notification pour l'artisan
-      await FirestoreService.createNotification({
-        'userId': commande.artisanId,
-        'type': 'devis_refuse',
-        'titre': 'Devis refusé',
-        'message': 'Le client a refusé votre devis${raison != null ? ": $raison" : ""}',
-        'data': {
-          'commandeId': commandeId,
-        },
-      });
-
-      Logger.log('[SUCCESS] Devis refusé');
-      return true;
-    } catch (e) {
-      Logger.log('[ERROR] Erreur refus devis: $e');
-      _errorMessage = 'Erreur lors du refus du devis';
-      notifyListeners();
-      return false;
-    }
-  }
-
   // Annuler complètement la commande
-  Future<void> annulerToutesCommandesArtisan(String artisanId) async {
-    try {
-      final querySnapshot = await FirebaseService.firestore
-          .collection('commandes')
-          .where('artisanId', isEqualTo: artisanId)
-          .where('statut', whereIn: ['en_attente', 'diagnostic_demande', 'devis_envoye', 'devis_accepte', 'acceptee', 'en_cours'])
-          .get();
-
-      final batch = FirebaseService.firestore.batch();
-      for (final doc in querySnapshot.docs) {
-        batch.update(doc.reference, {
-          'statut': 'annulee',
-          'updatedAt': Timestamp.now(),
-        });
-      }
-      await batch.commit();
-
-      await FirestoreService.setArtisanAvailable(artisanId);
-    } catch (e) {
-      Logger.log('[ERROR] annulerToutesCommandesArtisan: $e');
-      rethrow;
-    }
-  }
-
   Future<bool> annulerCommande(String commandeId) async {
     final operationKey = 'annuler_$commandeId';
     if (_isOperationInProgress(operationKey)) return false;
     _lockOperation(operationKey);
-    
+
     try {
-      final commandeDoc = await FirebaseService.firestore
-          .collection('commandes')
-          .doc(commandeId)
-          .get();
-      
-      if (!commandeDoc.exists) {
-        _errorMessage = 'Commande introuvable';
-        notifyListeners();
-        return false;
-      }
-      
-      final commande = CommandeModel.fromFirestore(commandeDoc);
-      
-      await FirebaseService.firestore
-          .collection('commandes')
-          .doc(commandeId)
-          .update({
-        'statut': 'annulee',
-        'updatedAt': Timestamp.now(),
+      final clientId = FirebaseService.auth.currentUser?.uid;
+      if (clientId == null) throw StateError('Utilisateur non connecté');
+
+      final commandeRef =
+          FirebaseService.firestore.collection('commandes').doc(commandeId);
+      late CommandeModel commande;
+      await FirebaseService.firestore.runTransaction((transaction) async {
+        final commandeSnapshot = await transaction.get(commandeRef);
+        if (!commandeSnapshot.exists) throw StateError('Commande introuvable');
+
+        final data = commandeSnapshot.data() as Map<String, dynamic>;
+        commande = CommandeModel.fromFirestore(commandeSnapshot);
+        if (data['clientId'] != clientId)
+          throw StateError('Action non autorisée');
+        if (!['en_attente', 'acceptee', 'en_cours'].contains(data['statut'])) {
+          throw StateError('Cette commande ne peut plus être annulée');
+        }
+
+        final now = Timestamp.now();
+        DocumentReference<Map<String, dynamic>>? artisanRef;
+        DocumentSnapshot<Map<String, dynamic>>? artisanSnapshot;
+        if (data['statut'] == 'acceptee' || data['statut'] == 'en_cours') {
+          artisanRef = FirebaseService.firestore
+              .collection('artisans')
+              .doc(data['artisanId'] as String);
+          artisanSnapshot = await transaction.get(artisanRef);
+        }
+
+        transaction
+            .update(commandeRef, {'statut': 'annulee', 'updatedAt': now});
+        if (artisanRef != null && artisanSnapshot!.exists) {
+          final artisan = artisanSnapshot.data()!;
+          if (artisan['commandeEnCours'] == commandeId) {
+            final quota = (artisan['prestationsRestantes'] as num?)?.toInt() ??
+                AppConstants.prestationsInitialesArtisan;
+            transaction.update(artisanRef, {
+              'disponibilite': quota > 0,
+              'commandeEnCours': null,
+              'raisonIndisponibilite': quota > 0 ? null : 'quota_atteint',
+              'dateFinIndisponibilite': now,
+              'updatedAt': now,
+            });
+          }
+        }
       });
 
-      if (commande.artisanId.isNotEmpty) {
-        await FirestoreService.setArtisanAvailable(commande.artisanId);
+      if (commande.artisanId != null) {
+        await FirestoreService.createNotification({
+          'userId': commande.artisanId,
+          'type': 'commande_annulee',
+          'titre': 'Commande annulée',
+          'message': 'Le client a annulé la commande',
+          'data': {
+            'commandeId': commandeId,
+          },
+        });
       }
-      
-      await FirestoreService.createNotification({
-        'userId': commande.artisanId,
-        'type': 'commande_annulee',
-        'titre': 'Commande annulée',
-        'message': 'Le client a annulé la commande #${commandeId.substring(0, 8)}',
-        'data': {
-          'commandeId': commandeId,
-        },
-      });
-      
+
       return true;
     } catch (e) {
-      Logger.log('[ERROR] Erreur annulation: $e');
-      _errorMessage = 'Erreur lors de l\'annulation de la commande';
+      print('[ERROR] Erreur annulation: $e');
+      _errorMessage = e is StateError
+          ? e.message.toString()
+          : 'Erreur lors de l\'annulation de la commande';
       notifyListeners();
       return false;
     } finally {
@@ -1086,298 +836,152 @@ class CommandeProvider extends ChangeNotifier {
     }
   }
 
-  Future<bool> annulerCommandeAvecFeedback(String commandeId, {required String motif, String? commentaire}) async {
-    final operationKey = 'annuler_feedback_$commandeId';
-    if (_isOperationInProgress(operationKey)) return false;
-    _lockOperation(operationKey);
-    
-    try {
-      final commandeDoc = await FirebaseService.firestore
-          .collection('commandes')
-          .doc(commandeId)
-          .get();
-      
-      if (!commandeDoc.exists) {
-        _errorMessage = 'Commande introuvable';
-        notifyListeners();
-        return false;
-      }
-      
-      final commande = CommandeModel.fromFirestore(commandeDoc);
-
-      // Sauvegarder le feedback client dans une collection dédiée
-      await FirebaseService.firestore.collection('annulation_feedbacks').add({
-        'commandeId': commandeId,
-        'clientId': commande.clientId,
-        'artisanId': commande.artisanId,
-        'motif': motif,
-        'commentaire': commentaire ?? '',
-        'createdAt': Timestamp.now(),
-      });
-      
-      // Annuler la commande et libérer l'artisan
-      final success = await annulerCommande(commandeId);
-      
-      // Notification admin
-      await FirestoreService.createNotification({
-        'userId': 'admin',
-        'type': 'annulation_feedback',
-        'titre': 'Nouvelle annulation avec avis',
-        'message': 'Commande #${commandeId.substring(0, 8)} annulée. Motif: $motif',
-        'data': {
-          'commandeId': commandeId,
-          'motif': motif,
-          'commentaire': commentaire ?? '',
-        },
-      });
-      
-      return success;
-    } catch (e) {
-      Logger.log('[ERROR] Erreur annulation avec feedback: $e');
-      _errorMessage = 'Erreur lors de l\'annulation de la commande';
-      notifyListeners();
-      return false;
-    } finally {
-      _unlockOperation(operationKey);
-    }
-  }
-
-  // Marquer le paiement comme effectué (après paiement FedaPay - met en escrow)
-  Future<bool> effectuerPaiement(String commandeId) async {
-    // ✅ IDEMPOTENCE: Vérifier si l'opération est déjà en cours
-    final operationKey = 'paiement_$commandeId';
-    if (_isOperationInProgress(operationKey)) {
-      Logger.log('[WARNING] Paiement déjà en cours pour $commandeId');
-      return false;
-    }
-    
-    // Verrouiller l'opération
-    _lockOperation(operationKey);
-    
-    try {
-      // Récupérer la commande
-      final commandeDoc = await FirebaseService.firestore
-          .collection('commandes')
-          .doc(commandeId)
-          .get();
-      
-      if (!commandeDoc.exists) {
-        _errorMessage = 'Commande introuvable';
-        notifyListeners();
-        return false;
-      }
-      
-      final commande = CommandeModel.fromFirestore(commandeDoc);
-      
-      // ✅ PROTECTION STRICTE: Ne pas repayer si déjà bloqué (escrow) ou déjà payé
-      if (commande.paiementStatut == 'bloque' || commande.paiementStatut == 'paye' || commande.paiementStatut == 'debloque') {
-        Logger.log('[INFO] Commande $commandeId déjà payée ou en escrow. Opération ignorée.');
-        return true;
-      }
-      
-      // ✅ IDEMPOTENCE & FLUX: Vérifier si déjà payé pour ce flux
-      if (commande.statut == 'diagnostic_demande' && commande.fraisDeplacementPayes == true) {
-        Logger.log('[INFO] Frais de diagnostic déjà payés pour $commandeId');
-        return true;
-      }
-      
-      if (commande.statut == 'devis_post_diagnostic_accepte' && commande.paiementStatut == 'bloque' && (commande.fedapayTransactionId?.isNotEmpty ?? false)) {
-         Logger.log('[INFO] Paiement final déjà effectué pour $commandeId');
-         return true;
-      }
-
-      // Mettre le paiement en escrow (bloqué jusqu'à validation client)
-      // Déterminer le nouveau statut en fonction du flux
-      String nouveauStatut = 'acceptee';
-      String messageNotif = '${commande.montant.toStringAsFixed(0)} FCFA sont bloqués en escrow. Réalisez la prestation pour recevoir votre paiement.';
-
-      if (commande.statut == 'diagnostic_demande' || commande.statut == 'diagnostic_acceptee') {
-        nouveauStatut = 'diagnostic_paye';
-        messageNotif = 'Le client a payé les frais de diagnostic (${commande.fraisDeplacement?.toStringAsFixed(0)} FCFA). Vous pouvez vous déplacer.';
-      } else if (commande.statut == 'devis_post_diagnostic_envoye' || commande.statut == 'devis_post_diagnostic_accepte') {
-        nouveauStatut = 'en_cours';
-        messageNotif = 'Le paiement du devis final a été effectué. Vous pouvez terminer les travaux.';
-      }
-
-      await FirebaseService.firestore
-          .collection('commandes')
-          .doc(commandeId)
-          .update({
-        'paiementStatut': 'bloque', // Argent bloqué en escrow
-        'statut': nouveauStatut,
-        'fraisDeplacementPayes': (commande.statut == 'diagnostic_demande') ? true : commande.fraisDeplacementPayes,
-        'updatedAt': Timestamp.now(),
-      });
-
-      // Notifier l'artisan que le paiement est sécurisé
-      await FirestoreService.createNotification({
-        'userId': commande.artisanId,
-        'type': 'paiement_recu',
-        'titre': 'Paiement sécurisé !',
-        'message': messageNotif,
-        'data': {
-          'commandeId': commandeId,
-          'montant': commande.montantArtisan,
-        },
-      });
-
-      Logger.log('[SUCCESS] Paiement mis en escrow pour commande $commandeId');
-      return true;
-    } catch (e) {
-      Logger.log('[ERROR] Erreur paiement: $e');
-      _errorMessage = 'Erreur lors du paiement';
-      notifyListeners();
-      return false;
-    } finally {
-      // ✅ IDEMPOTENCE: Toujours déverrouiller
-      _unlockOperation(operationKey);
-    }
-  }
-
-  // Valider la prestation (Client confirme que le travail est fait - libère l'argent)
-  Future<bool> validerPrestation(String commandeId) async {
+  // Valider une prestation. La note et l'avis sont facultatifs.
+  Future<bool> validerPrestation({
+    required String commandeId,
+    double? note,
+    String commentaire = '',
+  }) async {
     final operationKey = 'valider_prest_$commandeId';
     if (_isOperationInProgress(operationKey)) return false;
     _lockOperation(operationKey);
 
     try {
-      final commandeDoc = await FirebaseService.firestore
-          .collection('commandes').doc(commandeId).get();
-      if (!commandeDoc.exists) { _errorMessage = 'Commande introuvable'; notifyListeners(); return false; }
+      if (note != null && (note < 1 || note > 5)) {
+        throw StateError('Choisissez une note entre 1 et 5');
+      }
+      final clientId = FirebaseService.auth.currentUser?.uid;
+      if (clientId == null) throw StateError('Utilisateur non connecté');
 
-      final commande = CommandeModel.fromFirestore(commandeDoc);
+      final commandeRef =
+          FirebaseService.firestore.collection('commandes').doc(commandeId);
+      final avisRef =
+          FirebaseService.firestore.collection('avis').doc(commandeId);
+      late CommandeModel commande;
+      var alreadyValidated = false;
+      var quotaRestant = 0;
 
-      // Vérifier si déjà validé
-      if (commande.statut == 'validee') return true;
+      await FirebaseService.firestore.runTransaction((transaction) async {
+        final commandeSnapshot = await transaction.get(commandeRef);
+        if (!commandeSnapshot.exists) throw StateError('Commande introuvable');
 
-      // Mettre à jour la commande
-      await FirebaseService.firestore.collection('commandes').doc(commandeId).update({
-        'statut': 'validee',
-        'paiementStatut': 'debloque',
-        'dateValidationClient': Timestamp.now(),
-        'dateDeblocagePaiement': Timestamp.now(),
-        'updatedAt': Timestamp.now(),
+        final data = commandeSnapshot.data() as Map<String, dynamic>;
+        commande = CommandeModel.fromFirestore(commandeSnapshot);
+        if (data['clientId'] != clientId)
+          throw StateError('Action non autorisée');
+        if (data['statut'] == 'validee' &&
+            (note == null || data['noteArtisan'] != null)) {
+          alreadyValidated = true;
+          return;
+        }
+        final isFirstValidation = data['statut'] != 'validee';
+        if (isFirstValidation &&
+            !['acceptee', 'en_cours', 'terminee'].contains(data['statut'])) {
+          throw StateError('La commande doit être acceptée avant validation');
+        }
+
+        final artisanRef = FirebaseService.firestore
+            .collection('artisans')
+            .doc(data['artisanId'] as String);
+        final results = await Future.wait([
+          transaction.get(artisanRef),
+          transaction.get(avisRef),
+        ]);
+        final artisanSnapshot = results[0];
+        final avisSnapshot = results[1];
+        if (!artisanSnapshot.exists)
+          throw StateError('Profil artisan introuvable');
+        if (note != null && avisSnapshot.exists) {
+          throw StateError('Cette prestation a déjà été notée');
+        }
+
+        final artisan = artisanSnapshot.data()!;
+        final quota = (artisan['prestationsRestantes'] as num?)?.toInt() ??
+            AppConstants.prestationsInitialesArtisan;
+        if (isFirstValidation && quota <= 0) {
+          throw StateError('Quota artisan invalide; contactez le support');
+        }
+        quotaRestant = isFirstValidation ? quota - 1 : quota;
+
+        int nouveauNombreAvis = (artisan['nombreAvis'] as num?)?.toInt() ?? 0;
+        double nouvelleNoteGlobale =
+            (artisan['noteGlobale'] as num?)?.toDouble() ?? 0.0;
+        if (note != null) {
+          final nombreAvis = nouveauNombreAvis;
+          nouveauNombreAvis = nombreAvis + 1;
+          nouvelleNoteGlobale =
+              ((nouvelleNoteGlobale * nombreAvis) + note) / nouveauNombreAvis;
+        }
+
+        final now = Timestamp.now();
+        final commandeUpdate = <String, dynamic>{
+          if (isFirstValidation) 'statut': 'validee',
+          if (isFirstValidation) 'paiementStatut': 'non_requis',
+          if (isFirstValidation) 'dateValidationClient': now,
+          if (isFirstValidation) 'completedAt': now,
+          if (note != null) 'noteArtisan': note,
+          if (note != null) 'commentaireClient': commentaire,
+          'updatedAt': now,
+        };
+        transaction.update(commandeRef, commandeUpdate);
+        if (note != null) {
+          transaction.set(avisRef, {
+            'commandeId': commandeId,
+            'artisanId': commande.artisanId,
+            'clientId': clientId,
+            'note': note,
+            'commentaire': commentaire,
+            'isVisible': true,
+            'createdAt': now,
+          });
+        }
+
+        final artisanUpdate = <String, dynamic>{
+          'updatedAt': now,
+          if (note != null) 'nombreAvis': nouveauNombreAvis,
+          if (note != null) 'noteGlobale': nouvelleNoteGlobale,
+          if (note != null) 'lastReviewCommandeId': commandeId,
+        };
+        if (isFirstValidation) {
+          artisanUpdate.addAll({
+            'prestationsRestantes': quotaRestant,
+            'nombreCommandes':
+                ((artisan['nombreCommandes'] as num?)?.toInt() ?? 0) + 1,
+            'disponibilite': quotaRestant > 0,
+            'commandeEnCours': null,
+            'raisonIndisponibilite': quotaRestant > 0 ? null : 'quota_atteint',
+            'dateFinIndisponibilite': now,
+          });
+        }
+        transaction.update(artisanRef, artisanUpdate);
       });
 
-      // ✅ Créditer l'artisan pour le montant final
-      await FirestoreService.crediterArtisan(commande.artisanId, commande.montantArtisan);
-
-      // ✅ Libérer l'artisan (le rendre disponible)
-      await FirestoreService.setArtisanAvailable(commande.artisanId);
+      if (alreadyValidated) return true;
 
       // Notifier l'artisan
       await FirestoreService.createNotification({
         'userId': commande.artisanId,
         'type': 'prestation_validee',
-        'titre': 'Paiement débloqué !',
-        'message': 'Le client a validé la prestation. ${commande.montantArtisan.toStringAsFixed(0)} FCFA ont été ajoutés à votre solde.',
-        'data': {'commandeId': commandeId, 'montant': commande.montantArtisan},
+        'titre': 'Prestation validée',
+        'message': quotaRestant > 0
+            ? 'Le client a terminé la prestation. Il vous reste $quotaRestant prestation(s).'
+            : 'Quota atteint. Rechargez votre compte pour recevoir de nouvelles commandes.',
+        'data': {
+          'commandeId': commandeId,
+          'prestationsRestantes': quotaRestant
+        },
       });
 
-      Logger.log('[SUCCESS] Prestation validée par le client. Argent débloqué.');
+      print('[SUCCESS] Prestation validée. Quota restant: $quotaRestant');
       return true;
     } catch (e) {
-      _errorMessage = 'Erreur lors de la validation: $e';
+      _errorMessage = e is StateError
+          ? e.message.toString()
+          : 'Erreur lors de la validation: $e';
       notifyListeners();
       return false;
     } finally {
       _unlockOperation(operationKey);
-    }
-  }
-
-  // Noter l'artisan (après validation)
-  Future<bool> noterArtisan({
-    required String commandeId,
-    required String artisanId,
-    required double note,
-    required String commentaire,
-  }) async {
-    try {
-      // Récupérer la commande pour le clientId
-      final commandeDoc = await FirebaseService.firestore
-          .collection('commandes')
-          .doc(commandeId)
-          .get();
-
-      if (!commandeDoc.exists) {
-        _errorMessage = 'Commande introuvable';
-        notifyListeners();
-        return false;
-      }
-
-      final commande = CommandeModel.fromFirestore(commandeDoc);
-
-      // Enregistrer l'avis dans la collection dédiée
-      await FirebaseService.firestore.collection('avis').add({
-        'commandeId': commandeId,
-        'artisanId': artisanId,
-        'clientId': commande.clientId,
-        'note': note,
-        'commentaire': commentaire,
-        'isVisible': true,
-        'createdAt': Timestamp.now(),
-      });
-
-      // Mettre à jour la commande avec la note
-      await FirebaseService.firestore
-          .collection('commandes')
-          .doc(commandeId)
-          .update({
-        'noteArtisan': note,
-        'commentaireClient': commentaire,
-        'updatedAt': Timestamp.now(),
-      });
-
-      // Recalculer la note globale de l'artisan depuis tous ses avis
-      // On filtre en mémoire pour éviter d'avoir besoin d'un index composite Firestore
-      final avisSnapshot = await FirebaseService.firestore
-          .collection('avis')
-          .where('artisanId', isEqualTo: artisanId)
-          .get();
-
-      if (avisSnapshot.docs.isNotEmpty) {
-        final avisVisibles = avisSnapshot.docs.where((doc) => doc.data()['isVisible'] == true).toList();
-        
-        if (avisVisibles.isNotEmpty) {
-          double totalNote = 0;
-          for (var doc in avisVisibles) {
-            totalNote += (doc.data()['note'] as num).toDouble();
-          }
-          final noteGlobale = totalNote / avisVisibles.length;
-
-          final artisanQuery = await FirebaseService.firestore
-              .collection('artisans')
-              .where('userId', isEqualTo: artisanId)
-              .limit(1)
-              .get();
-
-          if (artisanQuery.docs.isNotEmpty) {
-            await artisanQuery.docs.first.reference.update({
-              'noteGlobale': noteGlobale,
-              'nombreAvis': avisVisibles.length,
-              'updatedAt': Timestamp.now(),
-            });
-            Logger.log('[SUCCESS] Note globale de l\'artisan mise à jour: ${noteGlobale.toStringAsFixed(1)}');
-          }
-        }
-      }
-
-      // Notifier l'artisan
-      await FirestoreService.createNotification({
-        'userId': artisanId,
-        'type': 'nouvelle_note',
-        'titre': 'Nouvelle évaluation',
-        'message': 'Vous avez reçu une note de $note/5',
-        'data': {'commandeId': commandeId, 'note': note},
-      });
-
-      Logger.log('[SUCCESS] Note enregistrée: $note/5');
-      return true;
-    } catch (e) {
-      Logger.log('[ERROR] Erreur notation: $e');
-      _errorMessage = 'Erreur lors de la notation';
-      notifyListeners();
-      return false;
     }
   }
 }

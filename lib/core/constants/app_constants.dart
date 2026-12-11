@@ -5,15 +5,12 @@ class AppConstants {
   static const String appName = 'Mon Artisan';
   static const String appVersion = '1.0.0';
   
-  // FedaPay
-  static String get fedapayPublicKey => dotenv.env['FEDAPAY_PUBLIC_KEY'] ?? '';
-  static String get fedapaySecretKey => dotenv.env['FEDAPAY_SECRET_KEY'] ?? '';
-  static String get fedapayApiKey => fedapaySecretKey;
-  static String get fedapayBaseUrl => dotenv.env['FEDAPAY_BASE_URL'] ?? 'https://sandbox-api.fedapay.com/v1';
   static const double commissionRate = 0.10; // 10%
+  static const int prestationsInitialesArtisan = 10;
+  static const int prestationsParRecharge = 10;
+  static const int prixRechargePrestations = 1000;
   
   // Modes
-  static bool get simulateFedaPay => dotenv.env['SIMULATE_FEDAPAY'] == 'true';
   static bool get isTestMode => dotenv.env['APP_TEST_MODE'] == 'true';
   static bool get requirePaymentForArtisan => dotenv.env['REQUIRE_PAYMENT_ARTISAN'] == 'true';
   

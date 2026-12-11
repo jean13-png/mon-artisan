@@ -5,9 +5,9 @@ import 'package:cached_network_image/cached_network_image.dart';
 import '../../core/constants/colors.dart';
 import '../../core/constants/text_styles.dart';
 import '../../core/routes/app_router.dart';
-import '../../core/utils/ui_utils.dart';
 import '../../models/artisan_model.dart';
 import '../../widgets/custom_button.dart';
+import '../shared/chat_screen.dart';
 
 class ArtisanProfileScreen extends StatelessWidget {
   final ArtisanModel artisan;
@@ -16,8 +16,6 @@ class ArtisanProfileScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool disponible = artisan.estRealementDisponible;
-
     return Scaffold(
       backgroundColor: AppColors.greyLight,
       body: CustomScrollView(
@@ -31,64 +29,33 @@ class ArtisanProfileScreen extends StatelessWidget {
               icon: const Icon(Icons.arrow_back, color: AppColors.white),
               onPressed: () => Navigator.pop(context),
             ),
-            actions: [
-              IconButton(
-                icon: const Icon(Icons.report_problem_outlined, color: AppColors.white),
-                tooltip: 'Signaler cet artisan',
-                onPressed: () => _showReportDialog(context),
-              ),
-            ],
             flexibleSpace: FlexibleSpaceBar(
-              background: Stack(
-                fit: StackFit.expand,
-                children: [
-                  artisan.photoUrl != null && artisan.photoUrl!.isNotEmpty
-                      ? CachedNetworkImage(
-                          imageUrl: artisan.photoUrl!,
-                          fit: BoxFit.cover,
-                          placeholder: (context, url) => const Center(
-                            child: CircularProgressIndicator(color: AppColors.white),
-                          ),
-                          errorWidget: (context, url, error) => Container(
-                            color: AppColors.primaryBlue,
-                            child: const Icon(
-                              Icons.person,
-                              size: 80,
-                              color: AppColors.white,
-                            ),
-                          ),
-                        )
-                      : Container(
-                          color: AppColors.primaryBlue,
-                          child: const Icon(
-                            Icons.person,
-                            size: 80,
-                            color: AppColors.white,
-                          ),
-                        ),
-                  if (!disponible)
-                    Container(
-                      color: AppColors.black.withValues(alpha: 0.3),
-                      child: Center(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: AppColors.error.withValues(alpha: 0.9),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            'INDISPONIBLE ACTUELLEMENT',
-                            style: AppTextStyles.bodySmall.copyWith(
-                              color: AppColors.white,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 1.1,
-                            ),
-                          ),
+              background: artisan.photoUrl != null &&
+                      artisan.photoUrl!.isNotEmpty
+                  ? CachedNetworkImage(
+                      imageUrl: artisan.photoUrl!,
+                      fit: BoxFit.cover,
+                      placeholder: (context, url) => const Center(
+                        child:
+                            CircularProgressIndicator(color: AppColors.white),
+                      ),
+                      errorWidget: (context, url, error) => Container(
+                        color: AppColors.primaryBlue,
+                        child: const Icon(
+                          Icons.person,
+                          size: 80,
+                          color: AppColors.white,
                         ),
                       ),
+                    )
+                  : Container(
+                      color: AppColors.primaryBlue,
+                      child: const Icon(
+                        Icons.person,
+                        size: 80,
+                        color: AppColors.white,
+                      ),
                     ),
-                ],
-              ),
             ),
           ),
 
@@ -111,7 +78,9 @@ class ArtisanProfileScreen extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  artisan.fullName.isNotEmpty ? artisan.fullName : 'Artisan',
+                                  artisan.fullName.isNotEmpty
+                                      ? artisan.fullName
+                                      : 'Artisan',
                                   style: AppTextStyles.h2,
                                 ),
                                 const SizedBox(height: 4),
@@ -157,9 +126,10 @@ class ArtisanProfileScreen extends StatelessWidget {
                         ],
                       ),
                       const SizedBox(height: 16),
-                      
+
                       // Note et avis
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
                           const Icon(
                             Icons.star,
@@ -174,33 +144,38 @@ class ArtisanProfileScreen extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(width: 8),
-                          Expanded(
+                          Flexible(
                             child: Text(
                               '(${artisan.nombreAvis} avis)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: AppTextStyles.bodyMedium.copyWith(
                                 color: AppColors.greyDark,
                               ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                          const Spacer(),
+                          const SizedBox(width: 8),
                           Icon(
                             Icons.location_on,
                             size: 16,
                             color: AppColors.greyDark,
                           ),
                           const SizedBox(width: 4),
-                          Text(
-                            '${artisan.ville} - ${artisan.quartier}',
-                            style: AppTextStyles.bodyMedium.copyWith(
-                              color: AppColors.greyDark,
+                          Flexible(
+                            child: Text(
+                              '${artisan.ville} - ${artisan.quartier}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.right,
+                              style: AppTextStyles.bodyMedium.copyWith(
+                                color: AppColors.greyDark,
+                              ),
                             ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 16),
-                      
+
                       // Statistiques
                       Row(
                         children: [
@@ -226,9 +201,9 @@ class ArtisanProfileScreen extends StatelessWidget {
                     ],
                   ),
                 ),
-                
+
                 const SizedBox(height: 16),
-                
+
                 // Description
                 Container(
                   width: double.infinity,
@@ -252,9 +227,82 @@ class ArtisanProfileScreen extends StatelessWidget {
                     ],
                   ),
                 ),
-                
+
                 const SizedBox(height: 16),
-                
+
+                // Tarifs
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(24),
+                  color: AppColors.white,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Tarifs',
+                        style: AppTextStyles.h3,
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _buildTarifCard(
+                              'Tarif horaire',
+                              artisan.tarifs['tarifHoraire'] != null
+                                  ? '${artisan.tarifs['tarifHoraire']} FCFA'
+                                  : (artisan.tarifs['horaire'] != null
+                                      ? '${artisan.tarifs['horaire']} FCFA'
+                                      : 'Sur devis'),
+                              Icons.access_time,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _buildTarifCard(
+                              'Tarif journalier',
+                              artisan.tarifs['tarifJournalier'] != null
+                                  ? '${artisan.tarifs['tarifJournalier']} FCFA'
+                                  : (artisan.tarifs['journalier'] != null
+                                      ? '${artisan.tarifs['journalier']} FCFA'
+                                      : 'Sur devis'),
+                              Icons.calendar_today,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (artisan.tarifs['deplacementInclus'] == true) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppColors.success.withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.check_circle,
+                                color: AppColors.success,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Déplacement inclus',
+                                style: AppTextStyles.bodyMedium.copyWith(
+                                  color: AppColors.success,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 16),
+
                 // Galerie photos
                 if (artisan.photos.isNotEmpty) ...[
                   Container(
@@ -294,7 +342,7 @@ class ArtisanProfileScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 16),
                 ],
-                
+
                 // Certifications
                 if (artisan.certifications.isNotEmpty) ...[
                   Container(
@@ -335,7 +383,7 @@ class ArtisanProfileScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 16),
                 ],
-                
+
                 // Avis clients (TODO: implémenter la liste complète)
                 Container(
                   width: double.infinity,
@@ -353,9 +401,7 @@ class ArtisanProfileScreen extends StatelessWidget {
                           ),
                           TextButton(
                             onPressed: () {
-                              context.push(
-                                '${AppRouter.artisanReviews}?artisanId=${artisan.id}',
-                              );
+                              // TODO: Navigate to all reviews
                             },
                             child: Text(
                               'Voir tout',
@@ -377,14 +423,14 @@ class ArtisanProfileScreen extends StatelessWidget {
                     ],
                   ),
                 ),
-                
+
                 const SizedBox(height: 100), // Espace pour le bouton fixe
               ],
             ),
           ),
         ],
       ),
-      
+
       // Bouton Commander fixe en bas
       bottomNavigationBar: Container(
         padding: const EdgeInsets.all(16),
@@ -402,13 +448,15 @@ class ArtisanProfileScreen extends StatelessWidget {
           child: Row(
             children: [
               IconButton(
-                onPressed: !disponible ? null : () async {
+                onPressed: () async {
                   // Appeler l'artisan si le numéro est disponible
                   final tel = artisan.telephone;
                   if (tel == null || tel.isEmpty) {
-                    UIUtils.showErrorSnackBar(
-                      context,
-                      'Numéro non disponible',
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Numéro non disponible'),
+                        backgroundColor: AppColors.error,
+                      ),
                     );
                     return;
                   }
@@ -417,106 +465,56 @@ class ArtisanProfileScreen extends StatelessWidget {
                     await launchUrl(uri);
                   }
                 },
-                icon: Icon(
+                icon: const Icon(
                   Icons.phone,
-                  color: disponible ? AppColors.primaryBlue : AppColors.greyMedium,
+                  color: AppColors.primaryBlue,
                 ),
                 style: IconButton.styleFrom(
-                  backgroundColor: (disponible ? AppColors.primaryBlue : AppColors.greyMedium).withOpacity(0.1),
+                  backgroundColor: AppColors.primaryBlue.withOpacity(0.1),
                   padding: const EdgeInsets.all(12),
                 ),
               ),
               const SizedBox(width: 8),
               IconButton(
-                onPressed: !disponible ? null : () {
+                onPressed: () {
                   // Ouvrir le chat avec l'artisan
-                  context.push(AppRouter.chat, extra: {
-                    'otherUserId': artisan.userId,
-                    'otherUserName': artisan.fullName.isNotEmpty ? artisan.fullName : 'Artisan',
-                  });
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => ChatScreen(
+                        otherUserId: artisan.userId,
+                        otherUserName: artisan.fullName.isNotEmpty
+                            ? artisan.fullName
+                            : 'Artisan',
+                      ),
+                    ),
+                  );
                 },
-                icon: Icon(
+                icon: const Icon(
                   Icons.chat_bubble_outline,
-                  color: disponible ? AppColors.success : AppColors.greyMedium,
+                  color: AppColors.success,
                 ),
                 style: IconButton.styleFrom(
-                  backgroundColor: (disponible ? AppColors.success : AppColors.greyMedium).withOpacity(0.1),
+                  backgroundColor: AppColors.success.withOpacity(0.1),
                   padding: const EdgeInsets.all(12),
                 ),
               ),
+              const SizedBox(width: 12),
               Expanded(
                 child: CustomButton(
-                  text: disponible ? 'Commander' : 'Indisponible',
-                  onPressed: !disponible ? null : () {
+                  text: 'Commander',
+                  onPressed: () {
                     context.push(
                       AppRouter.createCommande,
                       extra: artisan,
                     );
                   },
-                  backgroundColor: disponible ? AppColors.primaryBlue : AppColors.greyMedium,
+                  backgroundColor: AppColors.primaryBlue,
                 ),
               ),
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  void _showReportDialog(BuildContext context) {
-    final TextEditingController reportController = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Signaler cet artisan'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'Veuillez expliquer la raison de votre signalement (ex: comportement inapproprié, travail non fini, etc.)',
-              style: TextStyle(fontSize: 14),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: reportController,
-              maxLines: 4,
-              decoration: InputDecoration(
-                hintText: 'Votre explication...',
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                ),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Annuler'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              if (reportController.text.trim().isEmpty) {
-                UIUtils.showErrorSnackBar(
-                  context,
-                  'Veuillez saisir une explication',
-                );
-                return;
-              }
-              // Ici on pourrait appeler un service pour enregistrer le signalement
-              Navigator.pop(context);
-              UIUtils.showSuccessSnackBar(
-                context,
-                'Signalement envoyé avec succès. Notre équipe va l\'étudier.',
-              );
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.error,
-              foregroundColor: AppColors.white,
-            ),
-            child: const Text('Envoyer'),
-          ),
-        ],
       ),
     );
   }
@@ -547,4 +545,35 @@ class ArtisanProfileScreen extends StatelessWidget {
     );
   }
 
+  Widget _buildTarifCard(String label, String value, IconData icon) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.greyLight,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, color: AppColors.primaryBlue, size: 24),
+          const SizedBox(height: 8),
+          Text(
+            label,
+            style: AppTextStyles.bodySmall.copyWith(
+              color: AppColors.greyDark,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            style: AppTextStyles.bodyMedium.copyWith(
+              fontWeight: FontWeight.w600,
+              color: AppColors.primaryBlue,
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
 }

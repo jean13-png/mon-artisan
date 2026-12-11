@@ -3,21 +3,18 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/user_model.dart';
 import '../core/services/firebase_service.dart';
-import '../core/services/notification_service.dart';
+import '../core/constants/app_constants.dart';
 import '../core/constants/metiers_data.dart';
-import '../../core/utils/logger.dart';
 
 class AuthProvider extends ChangeNotifier {
   User? _firebaseUser;
   UserModel? _userModel;
   bool _isLoading = false;
-  bool _isInitialCheckDone = false;
   String? _errorMessage;
 
   User? get firebaseUser => _firebaseUser;
   UserModel? get userModel => _userModel;
   bool get isLoading => _isLoading;
-  bool get isInitialCheckDone => _isInitialCheckDone;
   String? get errorMessage => _errorMessage;
   bool get isAuthenticated => _firebaseUser != null;
 
@@ -26,36 +23,32 @@ class AuthProvider extends ChangeNotifier {
   }
 
   void _initAuthListener() {
-    FirebaseService.auth.authStateChanges().listen((User? user) async {
+    FirebaseService.auth.authStateChanges().listen((User? user) {
       _firebaseUser = user;
       if (user != null) {
-        await _loadUserData(user.uid);
+        _loadUserData(user.uid);
       } else {
         _userModel = null;
       }
-      _isInitialCheckDone = true;
       notifyListeners();
     });
   }
 
   Future<void> _loadUserData(String userId) async {
     try {
-      Logger.log('[LOAD] Loading user data for: $userId');
+      print('[LOAD] Loading user data for: $userId');
       final doc = await FirebaseService.usersCollection.doc(userId).get();
       if (doc.exists) {
-        Logger.log('[INFO] Document exists, data: ${doc.data()}');
+        print('[INFO] Document exists, data: ${doc.data()}');
         _userModel = UserModel.fromFirestore(doc);
-        Logger.log('[SUCCESS] UserModel created: roles=${_userModel?.roles}, hasAdmin=${_userModel?.hasRole('admin')}');
-        
-        // Mettre à jour le token FCM pour les notifications push
-        NotificationService.updateUserToken(userId);
-        
+        print(
+            '[SUCCESS] UserModel created: roles=${_userModel?.roles}, hasAdmin=${_userModel?.hasRole('admin')}');
         notifyListeners();
       } else {
-        Logger.log('[ERROR] Document does not exist');
+        print('[ERROR] Document does not exist');
       }
     } catch (e) {
-      Logger.log('[ERROR] Error loading user data: $e');
+      print('[ERROR] Error loading user data: $e');
       _errorMessage = 'Erreur lors du chargement des données utilisateur';
       notifyListeners();
     }
@@ -67,11 +60,15 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      await FirebaseService.signInWithEmail(email, password);
+      final credential = await FirebaseService.signInWithEmail(email, password);
+      final uid = credential.user?.uid;
+      if (uid == null) {
+        throw FirebaseAuthException(code: 'user-not-found');
+      }
 
-      final userId = _firebaseUser?.uid;
-      if (userId != null) {
-        await _loadUserData(userId);
+      await _loadUserData(uid);
+      if (_userModel == null) {
+        throw StateError('Profil utilisateur introuvable');
       }
 
       _isLoading = false;
@@ -110,12 +107,14 @@ class AuthProvider extends ChangeNotifier {
     try {
       // Créer le compte Firebase Auth
       // Firebase Auth gère nativement les doublons d'email (email-already-in-use)
-      final userCredential = await FirebaseService.signUpWithEmail(email, password);
+      final userCredential =
+          await FirebaseService.signUpWithEmail(email, password);
       final userId = userCredential.user!.uid;
 
       // Vérifier si un document user existe déjà (cas multi-rôle)
       // Cette lecture est autorisée car l'utilisateur est maintenant authentifié
-      final existingDoc = await FirebaseService.usersCollection.doc(userId).get();
+      final existingDoc =
+          await FirebaseService.usersCollection.doc(userId).get();
 
       if (existingDoc.exists) {
         // Utilisateur existant — ajouter le nouveau rôle
@@ -134,7 +133,8 @@ class AuthProvider extends ChangeNotifier {
             .update(updatedUser.toFirestore());
 
         if (role == 'artisan') {
-          await _createBasicArtisanProfile(userId, updatedUser, metier: metier, metierCategorie: metierCategorie);
+          await _createBasicArtisanProfile(userId, updatedUser,
+              metier: metier, metierCategorie: metierCategorie);
         }
       } else {
         // Nouvel utilisateur — créer le document
@@ -152,10 +152,13 @@ class AuthProvider extends ChangeNotifier {
           updatedAt: DateTime.now(),
         );
 
-        await FirebaseService.usersCollection.doc(userId).set(newUser.toFirestore());
+        await FirebaseService.usersCollection
+            .doc(userId)
+            .set(newUser.toFirestore());
 
         if (role == 'artisan') {
-          await _createBasicArtisanProfile(userId, newUser, metier: metier, metierCategorie: metierCategorie);
+          await _createBasicArtisanProfile(userId, newUser,
+              metier: metier, metierCategorie: metierCategorie);
         }
       }
 
@@ -179,7 +182,6 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
-    NotificationService.stopListening();
     await FirebaseService.signOut();
     _userModel = null;
     notifyListeners();
@@ -195,49 +197,29 @@ class AuthProvider extends ChangeNotifier {
       _isLoading = false;
       notifyListeners();
       return true;
+    } on FirebaseAuthException catch (e) {
+      _isLoading = false;
+      switch (e.code) {
+        case 'user-not-found':
+          _errorMessage = 'Aucun compte n\'est associé à cet email';
+          break;
+        case 'invalid-email':
+          _errorMessage = 'Format d\'email invalide';
+          break;
+        case 'too-many-requests':
+          _errorMessage = 'Trop de demandes. Réessayez plus tard.';
+          break;
+        case 'user-disabled':
+          _errorMessage = 'Ce compte a été désactivé';
+          break;
+        default:
+          _errorMessage = 'Impossible d\'envoyer l\'email de récupération';
+      }
+      notifyListeners();
+      return false;
     } catch (e) {
       _isLoading = false;
       _errorMessage = 'Impossible d\'envoyer l\'email de récupération';
-      notifyListeners();
-      return false;
-    }
-  }
-
-  Future<bool> changePassword(String currentPassword, String newPassword) async {
-    _isLoading = true;
-    _errorMessage = null;
-    notifyListeners();
-
-    try {
-      if (_firebaseUser == null || _firebaseUser?.email == null) {
-        _errorMessage = 'Utilisateur non connecté';
-        _isLoading = false;
-        notifyListeners();
-        return false;
-      }
-
-      // Réauthentifier l'utilisateur pour des raisons de sécurité
-      final credential = EmailAuthProvider.credential(
-        email: _firebaseUser!.email!,
-        password: currentPassword,
-      );
-
-      await _firebaseUser!.reauthenticateWithCredential(credential);
-
-      // Mettre à jour le mot de passe
-      await _firebaseUser!.updatePassword(newPassword);
-
-      _isLoading = false;
-      notifyListeners();
-      return true;
-    } on FirebaseAuthException catch (e) {
-      _isLoading = false;
-      _errorMessage = _getErrorMessage(e.code);
-      notifyListeners();
-      return false;
-    } catch (e) {
-      _isLoading = false;
-      _errorMessage = 'Erreur lors du changement de mot de passe';
       notifyListeners();
       return false;
     }
@@ -282,17 +264,17 @@ class AuthProvider extends ChangeNotifier {
   // Obtenir le rôle actif de l'utilisateur (pour navigation)
   String? getActiveRole() {
     if (_userModel == null) return null;
-    
+
     // Si l'utilisateur a un seul rôle, retourner ce rôle
     if (_userModel!.roles.length == 1) {
       return _userModel!.roles.first;
     }
-    
+
     // Si l'utilisateur a plusieurs rôles, retourner le premier par défaut
     // (on pourrait aussi sauvegarder le dernier rôle utilisé dans SharedPreferences)
     return _userModel!.roles.first;
   }
-  
+
   // Vérifier si l'utilisateur a plusieurs rôles
   bool hasMultipleRoles() {
     return _userModel != null && _userModel!.roles.length > 1;
@@ -300,7 +282,8 @@ class AuthProvider extends ChangeNotifier {
 
   // C8 — Créer un profil artisan de base lors de l'inscription
   // Utilise .set() avec l'UID comme ID de document (pas .add() qui génère un ID aléatoire)
-  Future<void> _createBasicArtisanProfile(String userId, UserModel user, {String? metier, String? metierCategorie}) async {
+  Future<void> _createBasicArtisanProfile(String userId, UserModel user,
+      {String? metier, String? metierCategorie}) async {
     try {
       String finalMetier = metier ?? 'Artisan';
       String finalCategorie = metierCategorie ?? 'Autres Services Artisanaux';
@@ -319,6 +302,7 @@ class AuthProvider extends ChangeNotifier {
         'metierCategorie': finalCategorie,
         'description': '',
         'experience': 0,
+        'tarifs': {'horaire': 5000},
         'disponibilite': false,
         'rayonAction': 10.0,
         'position': user.position,
@@ -330,6 +314,7 @@ class AuthProvider extends ChangeNotifier {
         'noteGlobale': 0.0,
         'nombreAvis': 0,
         'nombreCommandes': 0,
+        'prestationsRestantes': AppConstants.prestationsInitialesArtisan,
         'revenusTotal': 0.0,
         'revenusDisponibles': 0.0,
         'isVerified': false,
@@ -355,9 +340,10 @@ class AuthProvider extends ChangeNotifier {
       await FirebaseService.firestore
           .collection('artisans')
           .doc(userId) // ← ID = UID Firebase Auth
-          .set(artisanData, SetOptions(merge: true)); // merge: true = idempotent
+          .set(
+              artisanData, SetOptions(merge: true)); // merge: true = idempotent
     } catch (e) {
-      Logger.log('Erreur création profil artisan: $e');
+      print('Erreur création profil artisan: $e');
     }
   }
 }

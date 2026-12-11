@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../core/constants/app_constants.dart';
 
 class ArtisanModel {
   final String id;
@@ -18,6 +19,7 @@ class ArtisanModel {
   final double noteGlobale;
   final int nombreAvis;
   final int nombreCommandes;
+  final int prestationsRestantes;
   final double revenusTotal;
   final double revenusDisponibles;
   final bool isVerified;
@@ -64,6 +66,7 @@ class ArtisanModel {
     this.noteGlobale = 0.0,
     this.nombreAvis = 0,
     this.nombreCommandes = 0,
+    this.prestationsRestantes = AppConstants.prestationsInitialesArtisan,
     this.revenusTotal = 0.0,
     this.revenusDisponibles = 0.0,
     this.isVerified = false,
@@ -90,7 +93,7 @@ class ArtisanModel {
   
   // Calculer si vraiment disponible
   bool get estRealementDisponible {
-    return disponibilite && commandeEnCours == null;
+    return disponibilite && commandeEnCours == null && prestationsRestantes > 0;
   }
 
   factory ArtisanModel.fromFirestore(DocumentSnapshot doc) {
@@ -113,6 +116,7 @@ class ArtisanModel {
       noteGlobale: (data['noteGlobale'] ?? 0.0).toDouble(),
       nombreAvis: data['nombreAvis'] ?? 0,
       nombreCommandes: data['nombreCommandes'] ?? 0,
+      prestationsRestantes: data['prestationsRestantes'] ?? AppConstants.prestationsInitialesArtisan,
       revenusTotal: (data['revenusTotal'] ?? 0.0).toDouble(),
       revenusDisponibles: (data['revenusDisponibles'] ?? 0.0).toDouble(),
       isVerified: data['isVerified'] ?? false,
@@ -164,6 +168,7 @@ class ArtisanModel {
     double? noteGlobale,
     int? nombreAvis,
     int? nombreCommandes,
+    int? prestationsRestantes,
     double? revenusTotal,
     double? revenusDisponibles,
     bool? isVerified,
@@ -205,6 +210,7 @@ class ArtisanModel {
       noteGlobale: noteGlobale ?? this.noteGlobale,
       nombreAvis: nombreAvis ?? this.nombreAvis,
       nombreCommandes: nombreCommandes ?? this.nombreCommandes,
+      prestationsRestantes: prestationsRestantes ?? this.prestationsRestantes,
       revenusTotal: revenusTotal ?? this.revenusTotal,
       revenusDisponibles: revenusDisponibles ?? this.revenusDisponibles,
       isVerified: isVerified ?? this.isVerified,
@@ -248,6 +254,7 @@ class ArtisanModel {
       'noteGlobale': noteGlobale,
       'nombreAvis': nombreAvis,
       'nombreCommandes': nombreCommandes,
+      'prestationsRestantes': prestationsRestantes,
       'revenusTotal': revenusTotal,
       'revenusDisponibles': revenusDisponibles,
       'isVerified': isVerified,

@@ -32,7 +32,7 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _handleLogin() async {
     if (_formKey.currentState!.validate()) {
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
-      
+
       final success = await authProvider.signIn(
         _emailController.text.trim(),
         _passwordController.text,
@@ -40,13 +40,13 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (success && mounted) {
         final user = authProvider.userModel;
-        
+
         // Vérifier si c'est un admin
         if (user != null && user.hasRole('admin')) {
           context.go(AppRouter.adminDashboard);
           return;
         }
-        
+
         // Rediriger selon le rôle de l'utilisateur
         if (user != null && user.hasRole('client')) {
           context.go(AppRouter.homeClient);
@@ -79,119 +79,119 @@ class _LoginScreenState extends State<LoginScreen> {
           leading: IconButton(
             icon: const Icon(Icons.arrow_back, color: AppColors.white),
             onPressed: () {
-              if (Navigator.canPop(context)) {
-                Navigator.pop(context);
-              } else {
-                context.go(AppRouter.roleSelection);
-              }
+              context.go(AppRouter.roleSelection);
             },
           ),
         ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Connexion', style: AppTextStyles.h1),
-                const SizedBox(height: 8),
-                Text(
-                  'Connectez-vous pour continuer',
-                  style: AppTextStyles.bodyMedium,
-                ),
-                const SizedBox(height: 32),
-                CustomTextField(
-                  label: 'Email ou Téléphone',
-                  hint: 'Entrez votre email ou téléphone',
-                  controller: _emailController,
-                  keyboardType: TextInputType.emailAddress,
-                  prefixIcon: const Icon(Icons.person_outline),
-                  validator: (value) {
-                    if (value == null || value.isEmpty) {
-                      return 'Ce champ est requis';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16),
-                CustomTextField(
-                  label: 'Mot de passe',
-                  hint: 'Entrez votre mot de passe',
-                  controller: _passwordController,
-                  obscureText: _obscurePassword,
-                  prefixIcon: const Icon(Icons.lock_outline),
-                  suffixIcon: IconButton(
-                    icon: Icon(
-                      _obscurePassword ? Icons.visibility_off : Icons.visibility,
-                    ),
-                    onPressed: () {
-                      setState(() => _obscurePassword = !_obscurePassword);
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24.0),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Connexion', style: AppTextStyles.h1),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Connectez-vous pour continuer',
+                    style: AppTextStyles.bodyMedium,
+                  ),
+                  const SizedBox(height: 32),
+                  CustomTextField(
+                    label: 'Email ou Téléphone',
+                    hint: 'Entrez votre email ou téléphone',
+                    controller: _emailController,
+                    keyboardType: TextInputType.emailAddress,
+                    prefixIcon: const Icon(Icons.person_outline),
+                    validator: (value) {
+                      if (value == null || value.isEmpty) {
+                        return 'Ce champ est requis';
+                      }
+                      return null;
                     },
                   ),
-                  validator: (value) {
-                    if (value == null || value.isEmpty) {
-                      return 'Ce champ est requis';
-                    }
-                    if (value.length < 6) {
-                      return 'Le mot de passe doit contenir au moins 6 caractères';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 8),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton(
-                    onPressed: () {
-                      // TODO: Navigate to forgot password
-                    },
-                    child: Text(
-                      'Mot de passe oublié ?',
-                      style: AppTextStyles.bodySmall.copyWith(
-                        color: AppColors.primaryBlue,
-                        fontWeight: FontWeight.w600,
+                  const SizedBox(height: 16),
+                  CustomTextField(
+                    label: 'Mot de passe',
+                    hint: 'Entrez votre mot de passe',
+                    controller: _passwordController,
+                    obscureText: _obscurePassword,
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                        _obscurePassword
+                            ? Icons.visibility_off
+                            : Icons.visibility,
                       ),
+                      onPressed: () {
+                        setState(() => _obscurePassword = !_obscurePassword);
+                      },
                     ),
+                    validator: (value) {
+                      if (value == null || value.isEmpty) {
+                        return 'Ce champ est requis';
+                      }
+                      if (value.length < 6) {
+                        return 'Le mot de passe doit contenir au moins 6 caractères';
+                      }
+                      return null;
+                    },
                   ),
-                ),
-                const SizedBox(height: 24),
-                Consumer<AuthProvider>(
-                  builder: (context, authProvider, _) {
-                    return CustomButton(
-                      text: 'Se connecter',
-                      onPressed: _handleLogin,
-                      isLoading: authProvider.isLoading,
-                    );
-                  },
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      'Pas encore de compte ? ',
-                      style: AppTextStyles.bodyMedium,
-                    ),
-                    TextButton(
-                      onPressed: () => Navigator.pop(context),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: () {
+                        context.push(AppRouter.forgotPassword);
+                      },
                       child: Text(
-                        'S\'inscrire',
-                        style: AppTextStyles.bodyMedium.copyWith(
+                        'Mot de passe oublié ?',
+                        style: AppTextStyles.bodySmall.copyWith(
                           color: AppColors.primaryBlue,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
                     ),
-                  ],
-                ),
-              ],
+                  ),
+                  const SizedBox(height: 24),
+                  Consumer<AuthProvider>(
+                    builder: (context, authProvider, _) {
+                      return CustomButton(
+                        text: 'Se connecter',
+                        onPressed: _handleLogin,
+                        isLoading: authProvider.isLoading,
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        'Pas encore de compte ? ',
+                        style: AppTextStyles.bodyMedium,
+                      ),
+                      TextButton(
+                        onPressed: () => context.go(
+                          '${AppRouter.register}?role=client',
+                        ),
+                        child: Text(
+                          'S\'inscrire',
+                          style: AppTextStyles.bodyMedium.copyWith(
+                            color: AppColors.primaryBlue,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),
       ),
-    ),
     );
   }
 }

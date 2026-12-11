@@ -68,7 +68,6 @@ class _VilleQuartierSelectorState extends State<VilleQuartierSelector> {
   void _onVilleSelected(String ville) {
     setState(() {
       _selectedVille = ville;
-      _villeController.text = ville;
       _selectedQuartier = null;
       _quartierAutre = false;
       _quartierAutreController.clear();
@@ -94,14 +93,21 @@ class _VilleQuartierSelectorState extends State<VilleQuartierSelector> {
 
   void _onQuartierAutreChanged(String value) {
     setState(() => _selectedQuartier = value.trim());
-    _notify();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _notify();
+    });
   }
 
   void _notify() {
-    if (_selectedVille != null && _selectedVille!.isNotEmpty &&
-        _selectedQuartier != null && _selectedQuartier!.isNotEmpty) {
-      widget.onChanged(_selectedVille!, _selectedQuartier!);
+    final ville = _selectedVille?.trim() ?? '';
+    final quartier = _selectedQuartier?.trim() ?? '';
+
+    if (ville.isEmpty) {
+      widget.onChanged('', '');
+      return;
     }
+
+    widget.onChanged(ville, quartier);
   }
 
   @override
@@ -123,11 +129,6 @@ class _VilleQuartierSelectorState extends State<VilleQuartierSelector> {
           },
           displayStringForOption: (v) => v,
           fieldViewBuilder: (context, controller, focusNode, onSubmitted) {
-            // Synchroniser le controller interne avec le nôtre
-            if (controller.text != _villeController.text &&
-                _villeController.text.isNotEmpty) {
-              controller.text = _villeController.text;
-            }
             return TextFormField(
               controller: controller,
               focusNode: focusNode,
@@ -147,10 +148,11 @@ class _VilleQuartierSelectorState extends State<VilleQuartierSelector> {
                   _selectedQuartier = null;
                   _quartierAutre = false;
                   _quartierAutreController.clear();
-                  // Charger les quartiers si la ville est connue
                   _quartiersDispo = getQuartiers(value.trim());
                 });
-                _notify();
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _notify();
+                });
               },
             );
           },
@@ -267,8 +269,8 @@ class _VilleQuartierSelectorState extends State<VilleQuartierSelector> {
             padding: const EdgeInsets.only(top: 4),
             child: Text(
               '${_quartiersDispo.length} quartiers disponibles pour $_selectedVille',
-              style: AppTextStyles.bodySmall
-                  .copyWith(color: AppColors.greyDark),
+              style:
+                  AppTextStyles.bodySmall.copyWith(color: AppColors.greyDark),
             ),
           ),
       ],
@@ -279,7 +281,8 @@ class _VilleQuartierSelectorState extends State<VilleQuartierSelector> {
     return TextFormField(
       controller: _quartierAutreController,
       autofocus: autofocus,
-      decoration: _inputDecoration(hint: hint, icon: Icons.location_on_outlined),
+      decoration:
+          _inputDecoration(hint: hint, icon: Icons.location_on_outlined),
       validator: widget.required
           ? (v) => (v == null || v.trim().isEmpty)
               ? 'Veuillez indiquer votre quartier'
@@ -342,8 +345,7 @@ class _VilleQuartierSelectorState extends State<VilleQuartierSelector> {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(8),
-          borderSide:
-              const BorderSide(color: AppColors.primaryBlue, width: 2),
+          borderSide: const BorderSide(color: AppColors.primaryBlue, width: 2),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(8),

@@ -7,7 +7,7 @@ import '../../providers/commande_provider.dart';
 import '../../models/commande_model.dart';
 import '../../widgets/loading_widget.dart';
 import 'rate_artisan_screen.dart';
-import 'devis_detail_screen.dart';
+import '../artisan/commande_detail_screen.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/routes/app_router.dart';
 
@@ -30,11 +30,12 @@ class _CommandesHistoryScreenState extends State<CommandesHistoryScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
       if (authProvider.userModel != null) {
-        final commandeProvider = Provider.of<CommandeProvider>(context, listen: false);
         if (widget.isArtisan) {
-          commandeProvider.loadAllArtisanCommandes(authProvider.userModel!.id);
+          Provider.of<CommandeProvider>(context, listen: false)
+              .loadArtisanCommandes(authProvider.userModel!.id);
         } else {
-          commandeProvider.loadAllClientCommandes(authProvider.userModel!.id);
+          Provider.of<CommandeProvider>(context, listen: false)
+              .loadClientCommandes(authProvider.userModel!.id);
         }
       }
     });
@@ -47,11 +48,15 @@ class _CommandesHistoryScreenState extends State<CommandesHistoryScreen> {
   }
 
   void _onScroll() {
-    if (_scrollController.position.pixels >= _scrollController.position.maxScrollExtent - 200) {
+    if (_scrollController.position.pixels >=
+        _scrollController.position.maxScrollExtent - 200) {
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
-      final commandeProvider = Provider.of<CommandeProvider>(context, listen: false);
-      
-      if (authProvider.userModel != null && !commandeProvider.isLoading && commandeProvider.hasMore) {
+      final commandeProvider =
+          Provider.of<CommandeProvider>(context, listen: false);
+
+      if (authProvider.userModel != null &&
+          !commandeProvider.isLoading &&
+          commandeProvider.hasMore) {
         if (widget.isArtisan) {
           commandeProvider.loadMoreArtisanCommandes(authProvider.userModel!.id);
         } else {
@@ -64,7 +69,7 @@ class _CommandesHistoryScreenState extends State<CommandesHistoryScreen> {
   @override
   Widget build(BuildContext context) {
     final commandeProvider = Provider.of<CommandeProvider>(context);
-    
+
     // Filtrer les commandes selon le filtre sélectionné
     final filteredCommandes = _selectedFilter == 'Toutes'
         ? commandeProvider.commandes
@@ -80,7 +85,9 @@ class _CommandesHistoryScreenState extends State<CommandesHistoryScreen> {
               case 'Terminées':
                 return c.statut == 'terminee' || c.statut == 'validee';
               case 'Annulées':
-                return c.statut == 'annulee' || c.statut == 'refusee';
+                return c.statut == 'annulee' ||
+                    c.statut == 'devis_refuse' ||
+                    c.statut == 'refusee';
               default:
                 return true;
             }
@@ -166,19 +173,23 @@ class _CommandesHistoryScreenState extends State<CommandesHistoryScreen> {
                       )
                     : RefreshIndicator(
                         onRefresh: () async {
-                          final authProvider = Provider.of<AuthProvider>(context, listen: false);
+                          final authProvider =
+                              Provider.of<AuthProvider>(context, listen: false);
                           if (authProvider.userModel != null) {
                             if (widget.isArtisan) {
-                              await commandeProvider.loadArtisanCommandes(authProvider.userModel!.id);
+                              await commandeProvider.loadArtisanCommandes(
+                                  authProvider.userModel!.id);
                             } else {
-                              await commandeProvider.loadClientCommandes(authProvider.userModel!.id);
+                              await commandeProvider.loadClientCommandes(
+                                  authProvider.userModel!.id);
                             }
                           }
                         },
                         child: ListView.builder(
                           controller: _scrollController,
                           padding: const EdgeInsets.all(16),
-                          itemCount: filteredCommandes.length + (commandeProvider.hasMore ? 1 : 0),
+                          itemCount: filteredCommandes.length +
+                              (commandeProvider.hasMore ? 1 : 0),
                           itemBuilder: (context, index) {
                             if (index < filteredCommandes.length) {
                               final commande = filteredCommandes[index];
@@ -186,7 +197,8 @@ class _CommandesHistoryScreenState extends State<CommandesHistoryScreen> {
                             } else {
                               return const Padding(
                                 padding: EdgeInsets.symmetric(vertical: 32),
-                                child: Center(child: CircularProgressIndicator()),
+                                child:
+                                    Center(child: CircularProgressIndicator()),
                               );
                             }
                           },
@@ -229,11 +241,13 @@ class _CommandesHistoryScreenState extends State<CommandesHistoryScreen> {
   Widget _buildCommandeCard(dynamic commande) {
     return GestureDetector(
       onTap: () {
-        if (widget.isArtisan) {
-          context.push(AppRouter.commandeDetail, extra: commande as CommandeModel);
-        } else {
-          context.push(AppRouter.devisDetail, extra: commande as CommandeModel);
-        }
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) =>
+                CommandeDetailScreen(commande: commande as CommandeModel),
+          ),
+        );
       },
       child: Container(
         margin: const EdgeInsets.only(bottom: 16),
@@ -263,7 +277,8 @@ class _CommandesHistoryScreenState extends State<CommandesHistoryScreen> {
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
                     color: _getStatutColor(commande.statut).withOpacity(0.1),
                     borderRadius: BorderRadius.circular(4),
@@ -332,69 +347,39 @@ class _CommandesHistoryScreenState extends State<CommandesHistoryScreen> {
               children: [
                 Expanded(
                   child: Text(
-                    commande.montant > 0 
+                    commande.montant > 0
                         ? '${commande.montant.toStringAsFixed(0)} FCFA'
-                        : 'En attente de devis',
+                        : 'Prix à convenir avec l\'artisan',
                     style: AppTextStyles.bodyLarge.copyWith(
-                      color: commande.montant > 0 ? AppColors.primaryBlue : AppColors.warning,
+                      color: commande.montant > 0
+                          ? AppColors.primaryBlue
+                          : AppColors.warning,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
                 const SizedBox(width: 8),
-                if (commande.statut == 'devis_envoye')
+                if (['acceptee', 'en_cours', 'terminee']
+                        .contains(commande.statut) &&
+                    commande.noteArtisan == null)
                   ElevatedButton(
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => DevisDetailScreen(commande: commande),
-                        ),
-                      );
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primaryBlue,
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    ),
-                    child: Text(
-                      'Voir le devis',
-                      style: AppTextStyles.bodySmall.copyWith(
-                        color: AppColors.white,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  )
-                else if (commande.statut == 'terminee' && commande.paiementStatut == 'bloque')
-                  ElevatedButton(
-                    onPressed: () => _validerPrestation(commande.id),
+                    onPressed: () => _validerPrestation(commande),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.success,
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 8),
                     ),
                     child: Text(
-                      'Valider',
+                      'Travail terminé',
                       style: AppTextStyles.bodySmall.copyWith(
                         color: AppColors.white,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                   )
-                else if (commande.statut == 'terminee' && commande.paiementStatut != 'bloque')
-                  ElevatedButton(
-                    onPressed: () => _effectuerPaiement(commande),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primaryBlue,
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    ),
-                    child: Text(
-                      'Payer',
-                      style: AppTextStyles.bodySmall.copyWith(
-                        color: AppColors.white,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  )
-                else if ((commande.statut == 'validee' || commande.paiementStatut == 'debloque') && commande.noteArtisan == null)
+                else if ((commande.statut == 'validee' ||
+                        commande.paiementStatut == 'debloque') &&
+                    commande.noteArtisan == null)
                   TextButton(
                     onPressed: () async {
                       final result = await Navigator.push(
@@ -426,64 +411,6 @@ class _CommandesHistoryScreenState extends State<CommandesHistoryScreen> {
                   ),
               ],
             ),
-            // Afficher le statut du paiement
-            if (commande.paiementStatut == 'bloque')
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Row(
-                  children: [
-                    Icon(Icons.security, size: 14, color: AppColors.success),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Text(
-                        'Paiement sécurisé en escrow',
-                        style: AppTextStyles.bodySmall.copyWith(
-                          color: AppColors.success,
-                          fontStyle: FontStyle.italic,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              )
-            else if (commande.paiementStatut == 'debloque')
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Row(
-                  children: [
-                    Icon(Icons.check_circle, size: 14, color: AppColors.success),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Text(
-                        'Paiement débloqué',
-                        style: AppTextStyles.bodySmall.copyWith(
-                          color: AppColors.success,
-                          fontStyle: FontStyle.italic,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              )
-            else if (commande.paiementStatut == 'rembourse')
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Row(
-                  children: [
-                    Icon(Icons.replay, size: 14, color: AppColors.primaryBlue),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Text(
-                        'Remboursé',
-                        style: AppTextStyles.bodySmall.copyWith(
-                          color: AppColors.primaryBlue,
-                          fontStyle: FontStyle.italic,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
           ],
         ),
       ),
@@ -546,186 +473,57 @@ class _CommandesHistoryScreenState extends State<CommandesHistoryScreen> {
     }
   }
 
-  Future<void> _validerPrestation(String commandeId) async {
-    // Dialogue de confirmation
+  Future<void> _validerPrestation(CommandeModel commande) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(
-          'Valider la prestation',
-          style: AppTextStyles.h3,
-        ),
-        content: Text(
-          'Confirmez-vous que la prestation a été réalisée de manière satisfaisante ? Le paiement sera débloqué et crédité à l\'artisan.',
-          style: AppTextStyles.bodyMedium,
-        ),
+        title: const Text('Prestation terminée ?'),
+        content: const Text(
+            'Confirmer la fin des travaux décomptera 1 prestation de l’artisan. Vous pourrez ensuite donner un avis facultatif.'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(
-              'Annuler',
-              style: AppTextStyles.bodyMedium.copyWith(
-                color: AppColors.greyDark,
-              ),
-            ),
-          ),
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Pas encore')),
           ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.success,
-            ),
-            child: Text(
-              'Valider',
-              style: AppTextStyles.bodyMedium.copyWith(
-                color: AppColors.white,
-              ),
-            ),
-          ),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Oui, terminé')),
         ],
       ),
     );
-
     if (confirmed != true) return;
 
-    // Afficher un loader
+    final provider = Provider.of<CommandeProvider>(context, listen: false);
+    final success = await provider.validerPrestation(commandeId: commande.id);
     if (!mounted) return;
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => const Center(
-        child: CircularProgressIndicator(),
-      ),
-    );
 
-    // Valider la prestation
-    final commandeProvider = Provider.of<CommandeProvider>(context, listen: false);
-    final success = await commandeProvider.validerPrestation(commandeId);
-
-    // Fermer le loader
-    if (!mounted) return;
-    Navigator.pop(context);
-
-    // Afficher le résultat
-    if (success) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Prestation validée ! Le paiement a été débloqué.'),
-          backgroundColor: AppColors.success,
-        ),
-      );
-    } else {
+    if (!success) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(commandeProvider.errorMessage ?? 'Erreur lors de la validation'),
+          content: Text(provider.errorMessage ?? 'Validation impossible'),
           backgroundColor: AppColors.error,
         ),
       );
+      return;
     }
-  }
 
-  Future<void> _effectuerPaiement(dynamic commande) async {
-    // Dialogue de confirmation
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(
-          'Effectuer le paiement',
-          style: AppTextStyles.h3,
+    await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => RateArtisanScreen(
+          commandeId: commande.id,
+          artisanId: commande.artisanId,
+          artisanName: 'Artisan',
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Montant à payer: ${commande.montant.toStringAsFixed(0)} FCFA',
-              style: AppTextStyles.bodyLarge.copyWith(
-                fontWeight: FontWeight.w600,
-                color: AppColors.primaryBlue,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Le travail a été terminé. Confirmez-vous le paiement ?',
-              style: AppTextStyles.bodyMedium,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'L\'argent sera crédité sur le portefeuille de l\'artisan.',
-              style: AppTextStyles.bodySmall.copyWith(
-                color: AppColors.greyDark,
-                fontStyle: FontStyle.italic,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(
-              'Annuler',
-              style: AppTextStyles.bodyMedium.copyWith(
-                color: AppColors.greyDark,
-              ),
-            ),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primaryBlue,
-            ),
-            child: Text(
-              'Payer',
-              style: AppTextStyles.bodyMedium.copyWith(
-                color: AppColors.white,
-              ),
-            ),
-          ),
-        ],
       ),
     );
 
-    if (confirmed != true) return;
-
-    // Afficher un loader
-    if (!mounted) return;
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => const Center(
-        child: CircularProgressIndicator(),
-      ),
-    );
-
-    // Effectuer le paiement
-    final commandeProvider = Provider.of<CommandeProvider>(context, listen: false);
-    final success = await commandeProvider.effectuerPaiement(commande.id);
-
-    // Fermer le loader
-    if (!mounted) return;
-    Navigator.pop(context);
-
-    // Afficher le résultat
-    if (success) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Paiement effectué ! L\'artisan a été crédité.'),
-          backgroundColor: AppColors.success,
-          duration: Duration(seconds: 3),
-        ),
-      );
-      
-      // Recharger les commandes
-      final authProvider = Provider.of<AuthProvider>(context, listen: false);
-      if (authProvider.userModel != null) {
-        await commandeProvider.loadClientCommandes(authProvider.userModel!.id);
+    if (mounted) {
+      final userId =
+          Provider.of<AuthProvider>(context, listen: false).userModel?.id;
+      if (userId != null) {
+        await Provider.of<CommandeProvider>(context, listen: false)
+            .loadClientCommandes(userId);
       }
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(commandeProvider.errorMessage ?? 'Erreur lors du paiement'),
-          backgroundColor: AppColors.error,
-        ),
-      );
     }
   }
 }

@@ -11,7 +11,6 @@ import '../../widgets/custom_button.dart';
 import '../../widgets/custom_textfield.dart';
 import '../../widgets/ville_quartier_selector.dart';
 import '../../providers/auth_provider.dart';
-import '../../core/utils/logger.dart';
 
 class RegisterScreen extends StatefulWidget {
   final String role;
@@ -29,7 +28,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _telephoneController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
-  final _promoCodeController = TextEditingController();
 
   String? _selectedVille;
   String? _selectedQuartier;
@@ -47,7 +45,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
     _telephoneController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
-    _promoCodeController.dispose();
     super.dispose();
   }
 
@@ -86,20 +83,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
       metierCategorie: widget.role == 'artisan' ? _selectedCategorie : null,
     );
 
-    // M1 — Enregistrement du code promo si artisan
-    if (success && widget.role == 'artisan' && _promoCodeController.text.trim().isNotEmpty) {
-      try {
-        final userId = authProvider.userModel?.id;
-        if (userId != null) {
-          await FirebaseFirestore.instance.collection('artisans').doc(userId).update({
-            'codePromoUtilise': _promoCodeController.text.trim().toUpperCase(),
-          });
-        }
-      } catch (e) {
-        Logger.log('[ERROR] Erreur enregistrement code promo: $e');
-      }
-    }
-
     if (!mounted) return;
 
     if (success) {
@@ -118,7 +101,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(authProvider.errorMessage ?? 'Erreur lors de l\'inscription'),
+          content: Text(
+              authProvider.errorMessage ?? 'Erreur lors de l\'inscription'),
           backgroundColor: AppColors.error,
         ),
       );
@@ -181,11 +165,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           leading: IconButton(
             icon: const Icon(Icons.arrow_back, color: AppColors.white),
             onPressed: () {
-              if (Navigator.canPop(context)) {
-                Navigator.pop(context);
-              } else {
-                context.go(AppRouter.roleSelection);
-              }
+              context.go(AppRouter.roleSelection);
             },
           ),
           title: Text(
@@ -193,211 +173,174 @@ class _RegisterScreenState extends State<RegisterScreen> {
             style: AppTextStyles.h3.copyWith(color: AppColors.white),
           ),
         ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Créez votre compte', style: AppTextStyles.h2),
-                const SizedBox(height: 4),
-                Text(
-                  'Tous les champs sont obligatoires',
-                  style: AppTextStyles.bodySmall.copyWith(color: AppColors.greyDark),
-                ),
-                const SizedBox(height: 24),
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Créez votre compte', style: AppTextStyles.h2),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Tous les champs sont obligatoires',
+                    style: AppTextStyles.bodySmall
+                        .copyWith(color: AppColors.greyDark),
+                  ),
+                  const SizedBox(height: 24),
 
-                // ── Nom ──────────────────────────────────────────────────
-                CustomTextField(
-                  label: 'Nom *',
-                  hint: 'Entrez votre nom de famille',
-                  controller: _nomController,
-                  prefixIcon: const Icon(Icons.person_outline),
-                  validator: Validators.validateName,
-                ),
-                const SizedBox(height: 16),
+                  // ── Nom ──────────────────────────────────────────────────
+                  CustomTextField(
+                    label: 'Nom *',
+                    hint: 'Entrez votre nom de famille',
+                    controller: _nomController,
+                    prefixIcon: const Icon(Icons.person_outline),
+                    validator: Validators.validateName,
+                  ),
+                  const SizedBox(height: 16),
 
-                // ── Prénom ───────────────────────────────────────────────
-                CustomTextField(
-                  label: 'Prénom *',
-                  hint: 'Entrez votre prénom',
-                  controller: _prenomController,
-                  prefixIcon: const Icon(Icons.person_outline),
-                  validator: Validators.validateName,
-                ),
-                const SizedBox(height: 16),
+                  // ── Prénom ───────────────────────────────────────────────
+                  CustomTextField(
+                    label: 'Prénom *',
+                    hint: 'Entrez votre prénom',
+                    controller: _prenomController,
+                    prefixIcon: const Icon(Icons.person_outline),
+                    validator: Validators.validateName,
+                  ),
+                  const SizedBox(height: 16),
 
-                // ── Email ────────────────────────────────────────────────
-                CustomTextField(
-                  label: 'Email *',
-                  hint: 'exemple@email.com',
-                  controller: _emailController,
-                  keyboardType: TextInputType.emailAddress,
-                  prefixIcon: const Icon(Icons.email_outlined),
-                  validator: Validators.validateEmail,
-                ),
-                const SizedBox(height: 16),
+                  // ── Email ────────────────────────────────────────────────
+                  CustomTextField(
+                    label: 'Email *',
+                    hint: 'exemple@email.com',
+                    controller: _emailController,
+                    keyboardType: TextInputType.emailAddress,
+                    prefixIcon: const Icon(Icons.email_outlined),
+                    validator: Validators.validateEmail,
+                  ),
+                  const SizedBox(height: 16),
 
-                // ── Téléphone ────────────────────────────────────────────
-                CustomTextField(
-                  label: 'Téléphone *',
-                  hint: '+229 01 XX XX XX XX',
-                  controller: _telephoneController,
-                  keyboardType: TextInputType.phone,
-                  prefixIcon: const Icon(Icons.phone_outlined),
-                  validator: Validators.validatePhone,
-                ),
-                const SizedBox(height: 16),
+                  // ── Téléphone ────────────────────────────────────────────
+                  CustomTextField(
+                    label: 'Téléphone *',
+                    hint: '+229 01 XX XX XX XX',
+                    controller: _telephoneController,
+                    keyboardType: TextInputType.phone,
+                    prefixIcon: const Icon(Icons.phone_outlined),
+                    validator: Validators.validatePhone,
+                  ),
+                  const SizedBox(height: 16),
 
-                // ── Ville + Quartier (widget intelligent) ────────────────
-                VilleQuartierSelector(
-                  initialVille: _selectedVille,
-                  initialQuartier: _selectedQuartier,
-                  required: true,
-                  onChanged: (ville, quartier) {
-                    setState(() {
-                      _selectedVille = ville;
-                      _selectedQuartier = quartier;
-                    });
-                  },
-                ),
-                const SizedBox(height: 16),
-
-                // ── Métier (artisan uniquement) ──────────────────────────
-                if (isArtisan) ...[
-                  _buildLabel('Métier *'),
-                  const SizedBox(height: 8),
-                  _MetierAutocomplete(
-                    onSelected: (metier, categorie) {
+                  // ── Ville + Quartier (widget intelligent) ────────────────
+                  VilleQuartierSelector(
+                    initialVille: _selectedVille,
+                    initialQuartier: _selectedQuartier,
+                    required: true,
+                    onChanged: (ville, quartier) {
                       setState(() {
-                        _selectedMetier = metier;
-                        _selectedCategorie = categorie;
+                        _selectedVille = ville;
+                        _selectedQuartier = quartier;
                       });
                     },
-                    selectedMetier: _selectedMetier,
                   ),
-                  if (_selectedCategorie != null) ...[
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: AppColors.primaryBlue.withOpacity(0.08),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AppColors.primaryBlue.withOpacity(0.3)),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(Icons.category_outlined, size: 16, color: AppColors.primaryBlue),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Catégorie : $_selectedCategorie',
-                              style: AppTextStyles.bodySmall.copyWith(
-                                color: AppColors.primaryBlue,
-                                fontWeight: FontWeight.w600,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
                   const SizedBox(height: 16),
-                ],
 
-                // ── Mot de passe ─────────────────────────────────────────
-                CustomTextField(
-                  label: 'Mot de passe *',
-                  hint: 'Minimum 6 caractères',
-                  controller: _passwordController,
-                  obscureText: _obscurePassword,
-                  prefixIcon: const Icon(Icons.lock_outline),
-                  suffixIcon: IconButton(
-                    icon: Icon(_obscurePassword
-                        ? Icons.visibility_off
-                        : Icons.visibility),
-                    onPressed: () =>
-                        setState(() => _obscurePassword = !_obscurePassword),
+                  // ── Métier et catégorie (artisan uniquement) ─────────────
+                  if (isArtisan) ...[
+                    _buildLabel('Métier *'),
+                    const SizedBox(height: 8),
+                    _MetierSimpleField(
+                      onChanged: (metier, categorie) {
+                        setState(() {
+                          _selectedMetier = metier;
+                          _selectedCategorie = categorie;
+                        });
+                      },
+                      initialMetier: _selectedMetier,
+                      initialCategorie: _selectedCategorie,
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+
+                  // ── Mot de passe ─────────────────────────────────────────
+                  CustomTextField(
+                    label: 'Mot de passe *',
+                    hint: 'Minimum 6 caractères',
+                    controller: _passwordController,
+                    obscureText: _obscurePassword,
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    suffixIcon: IconButton(
+                      icon: Icon(_obscurePassword
+                          ? Icons.visibility_off
+                          : Icons.visibility),
+                      onPressed: () =>
+                          setState(() => _obscurePassword = !_obscurePassword),
+                    ),
+                    validator: Validators.validatePassword,
                   ),
-                  validator: Validators.validatePassword,
-                ),
-                const SizedBox(height: 16),
+                  const SizedBox(height: 16),
 
-                // ── Confirmation mot de passe ────────────────────────────
-                CustomTextField(
-                  label: 'Confirmer le mot de passe *',
-                  hint: 'Retapez votre mot de passe',
-                  controller: _confirmPasswordController,
-                  obscureText: _obscureConfirmPassword,
-                  prefixIcon: const Icon(Icons.lock_outline),
-                  suffixIcon: IconButton(
-                    icon: Icon(_obscureConfirmPassword
-                        ? Icons.visibility_off
-                        : Icons.visibility),
-                    onPressed: () => setState(
-                        () => _obscureConfirmPassword = !_obscureConfirmPassword),
+                  // ── Confirmation mot de passe ────────────────────────────
+                  CustomTextField(
+                    label: 'Confirmer le mot de passe *',
+                    hint: 'Retapez votre mot de passe',
+                    controller: _confirmPasswordController,
+                    obscureText: _obscureConfirmPassword,
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    suffixIcon: IconButton(
+                      icon: Icon(_obscureConfirmPassword
+                          ? Icons.visibility_off
+                          : Icons.visibility),
+                      onPressed: () => setState(() =>
+                          _obscureConfirmPassword = !_obscureConfirmPassword),
+                    ),
+                    validator: (value) {
+                      if (value == null || value.isEmpty) {
+                        return 'Veuillez confirmer votre mot de passe';
+                      }
+                      if (value != _passwordController.text) {
+                        return 'Les mots de passe ne correspondent pas';
+                      }
+                      return null;
+                    },
                   ),
-                  validator: (value) {
-                    if (value == null || value.isEmpty) {
-                      return 'Veuillez confirmer votre mot de passe';
-                    }
-                    if (value != _passwordController.text) {
-                      return 'Les mots de passe ne correspondent pas';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16),
+                  const SizedBox(height: 32),
 
-                // ── Code Promo (artisan uniquement) ──────────────────────
-                 if (isArtisan) ...[
-                   CustomTextField(
-                     label: 'Code Promo (Optionnel)',
-                     hint: 'Entrez un code promo si vous en avez un',
-                     controller: _promoCodeController,
-                     prefixIcon: const Icon(Icons.card_giftcard),
-                   ),
-                   const SizedBox(height: 16),
-                 ],
-                const SizedBox(height: 32),
+                  // ── Bouton inscription ───────────────────────────────────
+                  CustomButton(
+                    text: 'S\'inscrire',
+                    onPressed: _handleRegister,
+                    isLoading: authProvider.isLoading,
+                    backgroundColor: AppColors.primaryBlue,
+                  ),
+                  const SizedBox(height: 16),
 
-                // ── Bouton inscription ───────────────────────────────────
-                CustomButton(
-                  text: 'S\'inscrire',
-                  onPressed: _handleRegister,
-                  isLoading: authProvider.isLoading,
-                  backgroundColor: AppColors.primaryBlue,
-                ),
-                const SizedBox(height: 16),
-
-                // ── Lien connexion ───────────────────────────────────────
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text('Déjà un compte ? ', style: AppTextStyles.bodyMedium),
-                    TextButton(
-                      onPressed: () => context.push(AppRouter.login),
-                      child: Text(
-                        'Se connecter',
-                        style: AppTextStyles.bodyMedium.copyWith(
-                          color: AppColors.primaryBlue,
-                          fontWeight: FontWeight.w600,
+                  // ── Lien connexion ───────────────────────────────────────
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text('Déjà un compte ? ',
+                          style: AppTextStyles.bodyMedium),
+                      TextButton(
+                        onPressed: () => context.push(AppRouter.login),
+                        child: Text(
+                          'Se connecter',
+                          style: AppTextStyles.bodyMedium.copyWith(
+                            color: AppColors.primaryBlue,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-              ],
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                ],
+              ),
             ),
           ),
         ),
       ),
-    ),
     );
   }
 
@@ -443,188 +386,165 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 }
 
-// ── Widget Autocomplete métier ─────────────────────────────────────────────
-class _MetierAutocomplete extends StatefulWidget {
-  final void Function(String metier, String categorie) onSelected;
-  final String? selectedMetier;
+// ── Champ métier avec catégorie automatique ──────────────────────────────
+class _MetierSimpleField extends StatefulWidget {
+  final void Function(String metier, String categorie) onChanged;
+  final String? initialMetier;
+  final String? initialCategorie;
 
-  const _MetierAutocomplete({
-    required this.onSelected,
-    this.selectedMetier,
+  const _MetierSimpleField({
+    required this.onChanged,
+    this.initialMetier,
+    this.initialCategorie,
   });
 
   @override
-  State<_MetierAutocomplete> createState() => _MetierAutocompleteState();
+  State<_MetierSimpleField> createState() => _MetierSimpleFieldState();
 }
 
-class _MetierAutocompleteState extends State<_MetierAutocomplete> {
-  final _controller = TextEditingController();
+class _MetierSimpleFieldState extends State<_MetierSimpleField> {
+  final _metierController = TextEditingController();
   final _focusNode = FocusNode();
-  bool _hasError = false;
 
   @override
   void initState() {
     super.initState();
-    if (widget.selectedMetier != null) {
-      _controller.text = widget.selectedMetier!;
-    }
+    _metierController.text = widget.initialMetier ?? '';
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _metierController.dispose();
     _focusNode.dispose();
     super.dispose();
   }
 
+  void _updateMetier(String value) {
+    final metier = value.trim();
+    if (metier.isEmpty) {
+      widget.onChanged('', 'Autres Services Artisanaux');
+      return;
+    }
+
+    final normalized = metier.toLowerCase();
+    final exact = getAllMetiers().where((m) {
+      return m['nom']!.toLowerCase() == normalized;
+    }).toList();
+
+    if (exact.isNotEmpty) {
+      widget.onChanged(exact.first['nom']!, exact.first['categorie']!);
+    } else {
+      widget.onChanged(metier, 'Autres Services Artisanaux');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        RawAutocomplete<Map<String, String>>(
-          textEditingController: _controller,
-          focusNode: _focusNode,
-          optionsBuilder: (textEditingValue) {
-            final query = textEditingValue.text;
-            if (query.isEmpty) return getAllMetiers().take(10);
-            return searchMetiers(query).take(10);
-          },
-          displayStringForOption: (option) => option['nom']!,
-          onSelected: (option) {
-            setState(() => _hasError = false);
-            _controller.text = option['nom']!;
-            widget.onSelected(option['nom']!, option['categorie']!);
-          },
-          fieldViewBuilder: (context, controller, focusNode, onSubmitted) {
-            return TextFormField(
-              controller: controller,
-              focusNode: focusNode,
-              decoration: InputDecoration(
-                hintText: 'Ex: Maçon, Électricien, Plombier...',
-                hintStyle: AppTextStyles.bodyMedium.copyWith(color: AppColors.greyMedium),
-                prefixIcon: const Icon(Icons.work_outline, color: AppColors.greyDark),
-                suffixIcon: controller.text.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear, size: 18),
-                        onPressed: () {
-                          controller.clear();
-                          setState(() => _hasError = false);
-                        },
-                      )
-                    : null,
-                filled: true,
-                fillColor: AppColors.surfaceCard,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide(
-                    color: _hasError ? AppColors.error : AppColors.greyMedium,
-                  ),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide(
-                    color: _hasError ? AppColors.error : AppColors.greyMedium,
-                  ),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: const BorderSide(color: AppColors.primaryBlue, width: 2),
-                ),
-                errorBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: const BorderSide(color: AppColors.error),
-                ),
-              ),
-              validator: (value) {
-                if (value == null || value.trim().isEmpty) {
-                  setState(() => _hasError = true);
-                  return 'Veuillez saisir votre métier';
-                }
-                // Vérifier que le métier saisi correspond à un métier connu
-                final match = getAllMetiers().any(
-                  (m) => m['nom']!.toLowerCase() == value.trim().toLowerCase(),
-                );
-                if (!match) {
-                  setState(() => _hasError = true);
-                  return 'Sélectionnez un métier dans la liste';
-                }
-                setState(() => _hasError = false);
-                return null;
-              },
-              onChanged: (value) {
-                // Chercher une correspondance exacte pour auto-sélectionner
-                final exact = getAllMetiers().where(
-                  (m) => m['nom']!.toLowerCase() == value.trim().toLowerCase(),
-                );
-                if (exact.isNotEmpty) {
-                  widget.onSelected(exact.first['nom']!, exact.first['categorie']!);
-                }
-              },
-            );
-          },
-          optionsViewBuilder: (context, onSelected, options) {
-            return Align(
-              alignment: Alignment.topLeft,
-              child: Material(
-                elevation: 4,
-                borderRadius: BorderRadius.circular(8),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 280),
-                  child: ListView.separated(
-                    padding: EdgeInsets.zero,
-                    shrinkWrap: true,
-                    itemCount: options.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
-                    itemBuilder: (context, index) {
-                      final option = options.elementAt(index);
-                      return InkWell(
-                        onTap: () => onSelected(option),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 12,
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                categoryIcon(option['categorie']!),
-                                size: 18,
-                                color: AppColors.primaryBlue,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      option['nom']!,
-                                      style: AppTextStyles.bodyMedium.copyWith(
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    Text(
-                                      option['categorie']!,
-                                      style: AppTextStyles.bodySmall.copyWith(
-                                        color: AppColors.greyMedium,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
+    return RawAutocomplete<Map<String, String>>(
+      textEditingController: _metierController,
+      focusNode: _focusNode,
+      optionsBuilder: (textEditingValue) {
+        final query = textEditingValue.text.trim();
+        if (query.isEmpty) return getAllMetiers().take(8);
+        return searchMetiers(query).take(12);
+      },
+      displayStringForOption: (option) => option['nom']!,
+      onSelected: (option) {
+        _metierController.text = option['nom']!;
+        widget.onChanged(option['nom']!, option['categorie']!);
+      },
+      fieldViewBuilder: (context, controller, focusNode, onSubmitted) {
+        return TextFormField(
+          controller: controller,
+          focusNode: focusNode,
+          textCapitalization: TextCapitalization.words,
+          onChanged: _updateMetier,
+          decoration: InputDecoration(
+            labelText: 'Votre métier *',
+            hintText: 'Tapez un métier : Coiffeur, Plombier...',
+            prefixIcon: const Icon(Icons.work_outline),
+            filled: true,
+            fillColor: AppColors.surfaceCard,
+            suffixIcon: controller.text.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.clear, size: 18),
+                    onPressed: () {
+                      controller.clear();
+                      _updateMetier('');
                     },
-                  ),
-                ),
-              ),
-            );
+                  )
+                : null,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+            ),
+          ),
+          validator: (value) {
+            if (value == null || value.trim().isEmpty) {
+              return 'Veuillez saisir votre métier';
+            }
+            return null;
           },
-        ),
-      ],
+        );
+      },
+      optionsViewBuilder: (context, onSelected, options) {
+        return Align(
+          alignment: Alignment.topLeft,
+          child: Material(
+            elevation: 4,
+            borderRadius: BorderRadius.circular(8),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 280),
+              child: ListView.separated(
+                padding: EdgeInsets.zero,
+                shrinkWrap: true,
+                itemCount: options.length,
+                separatorBuilder: (_, __) => const Divider(height: 1),
+                itemBuilder: (context, index) {
+                  final option = options.elementAt(index);
+                  return InkWell(
+                    onTap: () => onSelected(option),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            categoryIcon(option['categorie']!),
+                            size: 18,
+                            color: AppColors.primaryBlue,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  option['nom']!,
+                                  style: AppTextStyles.bodyMedium.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                Text(
+                                  option['categorie']!,
+                                  style: AppTextStyles.bodySmall.copyWith(
+                                    color: AppColors.greyMedium,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
