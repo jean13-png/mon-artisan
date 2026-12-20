@@ -7,6 +7,7 @@ import 'core/routes/app_router.dart';
 import 'providers/auth_provider.dart';
 import 'providers/artisan_provider.dart';
 import 'providers/commande_provider.dart';
+import 'widgets/web_cookie_notice.dart';
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
@@ -137,6 +138,9 @@ class _AppRouterState extends State<_AppRouter> {
       themeMode: ThemeMode.light,
       theme: appTheme,
       routerConfig: _router,
+      builder: (context, child) => WebCookieNotice(
+        child: child ?? const SizedBox.shrink(),
+      ),
     );
   }
 }

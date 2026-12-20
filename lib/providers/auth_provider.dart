@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import '../models/user_model.dart';
 import '../core/services/firebase_service.dart';
 import '../core/constants/app_constants.dart';
@@ -10,27 +11,63 @@ class AuthProvider extends ChangeNotifier {
   User? _firebaseUser;
   UserModel? _userModel;
   bool _isLoading = false;
+  bool _isInitialCheckDone = false;
+  bool _isAdminMfaVerified = false;
   String? _errorMessage;
+  Map<String, dynamic>? _userDocumentData;
 
   User? get firebaseUser => _firebaseUser;
   UserModel? get userModel => _userModel;
   bool get isLoading => _isLoading;
+  bool get isInitialCheckDone => _isInitialCheckDone;
+  bool get isAdminMfaVerified => _isAdminMfaVerified;
   String? get errorMessage => _errorMessage;
   bool get isAuthenticated => _firebaseUser != null;
+  bool get isAdminPasswordExpired {
+    if (_userModel?.hasRole('admin') != true) return false;
+    final passwordUpdatedAt = _userDocumentData?['passwordUpdatedAt'];
+    if (passwordUpdatedAt is! Timestamp) return true;
+    return DateTime.now().difference(passwordUpdatedAt.toDate()).inDays >= 90;
+  }
 
   AuthProvider() {
     _initAuthListener();
   }
 
+  Future<void> _recordUserActivity(String userId) async {
+    try {
+      await FirebaseService.usersCollection.doc(userId).update({
+        'lastActiveAt': FieldValue.serverTimestamp(),
+        'retentionStatus': FieldValue.delete(),
+        'retentionWarningAt': FieldValue.delete(),
+        'retentionReviewAt': FieldValue.delete(),
+      });
+    } catch (e) {
+      debugPrint('Impossible d’enregistrer l’activité du compte: $e');
+    }
+  }
+
   void _initAuthListener() {
-    FirebaseService.auth.authStateChanges().listen((User? user) {
+    FirebaseService.auth.authStateChanges().listen((User? user) async {
       _firebaseUser = user;
-      if (user != null) {
-        _loadUserData(user.uid);
-      } else {
-        _userModel = null;
+      try {
+        if (user != null) {
+          await _loadUserData(user.uid);
+          await _recordUserActivity(user.uid);
+          if (_userModel?.hasRole('admin') == true) {
+            await refreshAdminMfaStatus();
+          } else {
+            _isAdminMfaVerified = false;
+          }
+        } else {
+          _userModel = null;
+          _userDocumentData = null;
+          _isAdminMfaVerified = false;
+        }
+      } finally {
+        _isInitialCheckDone = true;
+        notifyListeners();
       }
-      notifyListeners();
     });
   }
 
@@ -39,12 +76,14 @@ class AuthProvider extends ChangeNotifier {
       print('[LOAD] Loading user data for: $userId');
       final doc = await FirebaseService.usersCollection.doc(userId).get();
       if (doc.exists) {
+        _userDocumentData = doc.data() as Map<String, dynamic>?;
         print('[INFO] Document exists, data: ${doc.data()}');
         _userModel = UserModel.fromFirestore(doc);
         print(
             '[SUCCESS] UserModel created: roles=${_userModel?.roles}, hasAdmin=${_userModel?.hasRole('admin')}');
         notifyListeners();
       } else {
+        _userDocumentData = null;
         print('[ERROR] Document does not exist');
       }
     } catch (e) {
@@ -70,7 +109,9 @@ class AuthProvider extends ChangeNotifier {
       if (_userModel == null) {
         throw StateError('Profil utilisateur introuvable');
       }
-
+      if (_userModel!.hasRole('admin')) {
+        await refreshAdminMfaStatus();
+      }
       _isLoading = false;
       notifyListeners();
       return true;
@@ -99,6 +140,8 @@ class AuthProvider extends ChangeNotifier {
     required GeoPoint position,
     String? metier,
     String? metierCategorie,
+    required bool consentGiven,
+    required bool dataTransferConsent,
   }) async {
     _isLoading = true;
     _errorMessage = null;
@@ -130,7 +173,15 @@ class AuthProvider extends ChangeNotifier {
         final updatedUser = existingUser.copyWithAddedRole(role);
         await FirebaseService.usersCollection
             .doc(userId)
-            .update(updatedUser.toFirestore());
+            .update({
+          'roles': updatedUser.roles,
+          'updatedAt': FieldValue.serverTimestamp(),
+          'lastActiveAt': FieldValue.serverTimestamp(),
+          'consentGiven': consentGiven,
+          'consentTimestamp': FieldValue.serverTimestamp(),
+          'consentVersion': 'v1.1-APDP-2026-677',
+          'dataTransferConsent': dataTransferConsent,
+        });
 
         if (role == 'artisan') {
           await _createBasicArtisanProfile(userId, updatedUser,
@@ -152,9 +203,14 @@ class AuthProvider extends ChangeNotifier {
           updatedAt: DateTime.now(),
         );
 
-        await FirebaseService.usersCollection
-            .doc(userId)
-            .set(newUser.toFirestore());
+        await FirebaseService.usersCollection.doc(userId).set({
+          ...newUser.toFirestore(),
+          'lastActiveAt': FieldValue.serverTimestamp(),
+          'consentGiven': consentGiven,
+          'consentTimestamp': FieldValue.serverTimestamp(),
+          'consentVersion': 'v1.1-APDP-2026-677',
+          'dataTransferConsent': dataTransferConsent,
+        });
 
         if (role == 'artisan') {
           await _createBasicArtisanProfile(userId, newUser,
@@ -184,7 +240,51 @@ class AuthProvider extends ChangeNotifier {
   Future<void> signOut() async {
     await FirebaseService.signOut();
     _userModel = null;
+    _userDocumentData = null;
+    _isAdminMfaVerified = false;
     notifyListeners();
+  }
+
+  Future<void> refreshAdminMfaStatus() async {
+    if (_userModel?.hasRole('admin') != true) {
+      _isAdminMfaVerified = false;
+      notifyListeners();
+      return;
+    }
+
+    _isAdminMfaVerified = false;
+    try {
+      final result = await FirebaseFunctions.instance
+          .httpsCallable('getAdminMfaStatus')
+          .call<Map<String, dynamic>>();
+      _isAdminMfaVerified = result.data['verified'] == true;
+    } catch (error) {
+      _errorMessage = 'Vérification du second facteur impossible : $error';
+    }
+    notifyListeners();
+  }
+
+  Future<bool> verifyAdminMfa(
+    String code, {
+    required bool enrolling,
+  }) async {
+    _errorMessage = null;
+    try {
+      await FirebaseFunctions.instance
+          .httpsCallable(
+            enrolling ? 'verifyAdminMfaEnrollment' : 'verifyAdminMfa',
+          )
+          .call<Map<String, dynamic>>({'code': code});
+      _isAdminMfaVerified = true;
+      notifyListeners();
+      return true;
+    } on FirebaseFunctionsException catch (error) {
+      _errorMessage = error.message ?? 'Code de vérification refusé.';
+    } catch (error) {
+      _errorMessage = 'Vérification impossible : $error';
+    }
+    notifyListeners();
+    return false;
   }
 
   Future<bool> resetPassword(String email) async {
@@ -220,6 +320,67 @@ class AuthProvider extends ChangeNotifier {
     } catch (e) {
       _isLoading = false;
       _errorMessage = 'Impossible d\'envoyer l\'email de récupération';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> changePassword(
+    String currentPassword,
+    String newPassword,
+  ) async {
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final user = FirebaseService.auth.currentUser;
+      final email = user?.email;
+      if (user == null || email == null) {
+        throw StateError('Aucun compte email connecté');
+      }
+
+      final credential = EmailAuthProvider.credential(
+        email: email,
+        password: currentPassword,
+      );
+      await user.reauthenticateWithCredential(credential);
+      if (_userModel?.hasRole('admin') == true) {
+        await FirebaseFunctions.instance
+            .httpsCallable('updateAdminPassword')
+            .call<Map<String, dynamic>>({'newPassword': newPassword});
+        await user.getIdToken(true);
+        await _loadUserData(user.uid);
+      } else {
+        await user.updatePassword(newPassword);
+      }
+
+      _isLoading = false;
+      notifyListeners();
+      return true;
+    } on FirebaseAuthException catch (e) {
+      _isLoading = false;
+      _errorMessage = switch (e.code) {
+        'wrong-password' || 'invalid-credential' =>
+          'Le mot de passe actuel est incorrect',
+        'weak-password' => 'Le nouveau mot de passe est trop simple',
+        'requires-recent-login' =>
+          'Reconnectez-vous avant de modifier votre mot de passe',
+        'too-many-requests' => 'Trop de tentatives. Réessayez plus tard.',
+        _ => _getErrorMessage(e.code),
+      };
+      notifyListeners();
+      return false;
+    } on FirebaseFunctionsException catch (e) {
+      _isLoading = false;
+      _errorMessage = e.message ?? 'Impossible de modifier le mot de passe';
+      notifyListeners();
+      return false;
+    } catch (e) {
+      _isLoading = false;
+      _errorMessage = e is StateError
+          ? e.message.toString()
+          : 'Impossible de modifier le mot de passe';
       notifyListeners();
       return false;
     }
@@ -302,7 +463,6 @@ class AuthProvider extends ChangeNotifier {
         'metierCategorie': finalCategorie,
         'description': '',
         'experience': 0,
-        'tarifs': {'horaire': 5000},
         'disponibilite': false,
         'rayonAction': 10.0,
         'position': user.position,

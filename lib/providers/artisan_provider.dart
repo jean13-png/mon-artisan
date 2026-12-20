@@ -10,7 +10,7 @@ import '../core/services/firebase_service.dart';
 import '../core/services/cloudinary_service.dart';
 import '../core/services/geolocation_service.dart';
 import '../core/services/firestore_service.dart';
-import '../core/constants/metiers_data.dart';
+import '../core/utils/artisan_search_matcher.dart';
 
 class ArtisanProvider extends ChangeNotifier {
   ArtisanModel? _currentArtisan;
@@ -18,6 +18,7 @@ class ArtisanProvider extends ChangeNotifier {
   List<CommandeModel> _nouvellesCommandes = [];
   List<CommandeModel> _commandesAcceptees = [];
   List<CommandeModel> _commandesTerminees = [];
+  Map<String, int> _searchRelevance = {};
   bool _isLoading = false;
   String? _errorMessage;
 
@@ -27,6 +28,8 @@ class ArtisanProvider extends ChangeNotifier {
   List<CommandeModel> get nouvellesCommandes => _nouvellesCommandes;
   List<CommandeModel> get commandesAcceptees => _commandesAcceptees;
   List<CommandeModel> get commandesTerminees => _commandesTerminees;
+  int searchRelevanceFor(ArtisanModel artisan) =>
+      _searchRelevance[artisan.id] ?? 0;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
 
@@ -54,7 +57,6 @@ class ArtisanProvider extends ChangeNotifier {
           metier: 'Artisan',
           metierCategorie: 'Autre',
           description: 'Profil à compléter',
-          tarifs: {'horaire': 5000},
           experience: 0,
           position: const GeoPoint(6.3703, 2.3912),
           geohash: '',
@@ -128,14 +130,26 @@ class ArtisanProvider extends ChangeNotifier {
   }) async {
     _isLoading = true;
     _errorMessage = null;
+    _searchRelevance = {};
     notifyListeners();
 
     try {
+      final currentUserId = FirebaseService.currentUserId;
+      if (currentUserId != null) {
+        await FirebaseService.usersCollection.doc(currentUserId).update({
+          'lastActiveAt': FieldValue.serverTimestamp(),
+          'retentionStatus': FieldValue.delete(),
+          'retentionWarningAt': FieldValue.delete(),
+          'retentionReviewAt': FieldValue.delete(),
+        });
+      }
+
       final CollectionReference<Map<String, dynamic>> rawCollection =
           FirebaseService.artisansCollection
               as CollectionReference<Map<String, dynamic>>;
 
       List<ArtisanModel> fetchedArtisans = [];
+      final relevanceById = <String, int>{};
 
       // Normaliser le terme de recherche (minuscules, sans accents)
       final villeNorm = ville != null ? _normalizeString(ville.trim()) : null;
@@ -185,14 +199,15 @@ class ArtisanProvider extends ChangeNotifier {
           try {
             final data = doc.data() as Map<String, dynamic>;
 
-            // Filtre catégorie
-            if (categorie != null && categorie.isNotEmpty) {
-              final cat = _normalizeString(data['metierCategorie'] ?? '');
-              if (!cat.contains(_normalizeString(categorie))) continue;
-            }
-
             // Filtre métier/catégorie intelligent
-            if (!_matchesMetierOrCategory(data, metier, categorie)) continue;
+            final relevance = artisanSearchRelevance(
+              data,
+              metier: metier,
+              categorie: categorie,
+            );
+            if (relevance == 0) {
+              continue;
+            }
 
             // Filtre ville
             if (villeNorm != null && villeNorm.isNotEmpty) {
@@ -215,6 +230,7 @@ class ArtisanProvider extends ChangeNotifier {
             }
 
             fetchedArtisans.add(ArtisanModel.fromFirestore(doc));
+            relevanceById[doc.id] = relevance;
           } catch (e) {
             print('[ERROR] Erreur parsing artisan ${doc.id}: $e');
           }
@@ -222,6 +238,9 @@ class ArtisanProvider extends ChangeNotifier {
 
         // Trier par distance
         fetchedArtisans.sort((a, b) {
+          final relevanceOrder =
+              (relevanceById[b.id] ?? 0).compareTo(relevanceById[a.id] ?? 0);
+          if (relevanceOrder != 0) return relevanceOrder;
           final distA = GeolocationService.calculateDistance(
               latitude, longitude, a.position.latitude, a.position.longitude);
           final distB = GeolocationService.calculateDistance(
@@ -237,16 +256,24 @@ class ArtisanProvider extends ChangeNotifier {
           for (var doc in fallback2.docs) {
             try {
               final data = doc.data() as Map<String, dynamic>;
-              if (categorie != null && categorie.isNotEmpty) {
-                final cat = _normalizeString(data['metierCategorie'] ?? '');
-                if (!cat.contains(_normalizeString(categorie))) continue;
+              final relevance = artisanSearchRelevance(
+                data,
+                metier: metier,
+                categorie: categorie,
+              );
+              if (relevance == 0) {
+                continue;
               }
-              if (!_matchesMetierOrCategory(data, metier, categorie)) continue;
               if (villeNorm != null && villeNorm.isNotEmpty) {
                 final v = _normalizeString(data['ville'] ?? '');
                 if (!v.contains(villeNorm)) continue;
               }
+              if (quartierNorm != null && quartierNorm.isNotEmpty) {
+                final q = _normalizeString(data['quartier'] ?? '');
+                if (!q.contains(quartierNorm)) continue;
+              }
               fetchedArtisans.add(ArtisanModel.fromFirestore(doc));
+              relevanceById[doc.id] = relevance;
             } catch (e) {
               print('[ERROR] $e');
             }
@@ -254,6 +281,9 @@ class ArtisanProvider extends ChangeNotifier {
           print(
               '[SEARCH] Sans limite rayon: ${fetchedArtisans.length} résultats');
           fetchedArtisans.sort((a, b) {
+            final relevanceOrder =
+                (relevanceById[b.id] ?? 0).compareTo(relevanceById[a.id] ?? 0);
+            if (relevanceOrder != 0) return relevanceOrder;
             final distA = GeolocationService.calculateDistance(
                 latitude, longitude, a.position.latitude, a.position.longitude);
             final distB = GeolocationService.calculateDistance(
@@ -262,17 +292,8 @@ class ArtisanProvider extends ChangeNotifier {
           });
         }
       } else {
-        // Pas de localisation → query Firestore classique
-        // On récupère tout et on filtre en mémoire pour gérer
-        // les accents, casse et variations de noms de champs
-        Query<Map<String, dynamic>> query = rawCollection;
-
-        // Filtre ville côté Firestore si fourni (champ exact)
-        if (ville != null && ville.isNotEmpty) {
-          query = query.where('ville', isEqualTo: ville);
-        }
-
-        final querySnapshot = await query.get();
+        // Le filtrage en mémoire gère aussi les accents et variantes de ville.
+        final querySnapshot = await rawCollection.get();
         print(
             '[SEARCH] Classique: ${querySnapshot.docs.length} docs Firestore');
 
@@ -280,14 +301,20 @@ class ArtisanProvider extends ChangeNotifier {
           try {
             final data = doc.data() as Map<String, dynamic>;
 
-            // Filtre catégorie en mémoire (insensible aux accents)
-            if (categorie != null && categorie.isNotEmpty) {
-              final cat = _normalizeString(data['metierCategorie'] ?? '');
-              if (!cat.contains(_normalizeString(categorie))) continue;
+            // Filtre métier/catégorie intelligent
+            final relevance = artisanSearchRelevance(
+              data,
+              metier: metier,
+              categorie: categorie,
+            );
+            if (relevance == 0) {
+              continue;
             }
 
-            // Filtre métier/catégorie intelligent
-            if (!_matchesMetierOrCategory(data, metier, categorie)) continue;
+            if (villeNorm != null && villeNorm.isNotEmpty) {
+              final v = _normalizeString(data['ville'] ?? '');
+              if (!v.contains(villeNorm)) continue;
+            }
 
             // Filtre quartier en mémoire
             if (quartierNorm != null && quartierNorm.isNotEmpty) {
@@ -296,17 +323,27 @@ class ArtisanProvider extends ChangeNotifier {
             }
 
             fetchedArtisans.add(ArtisanModel.fromFirestore(doc));
+            relevanceById[doc.id] = relevance;
           } catch (e) {
             print('[ERROR] Erreur parsing artisan ${doc.id}: $e');
           }
         }
 
-        fetchedArtisans.sort((a, b) => b.noteGlobale.compareTo(a.noteGlobale));
+        fetchedArtisans.sort((a, b) {
+          final relevanceOrder =
+              (relevanceById[b.id] ?? 0).compareTo(relevanceById[a.id] ?? 0);
+          if (relevanceOrder != 0) return relevanceOrder;
+          return b.noteGlobale.compareTo(a.noteGlobale);
+        });
       }
 
       _artisans = fetchedArtisans
           .where((artisan) => artisan.estRealementDisponible)
           .toList();
+      _searchRelevance = {
+        for (final artisan in _artisans)
+          artisan.id: relevanceById[artisan.id] ?? 0,
+      };
       print('[SEARCH] Artisans trouvés: ${_artisans.length}');
     } catch (e) {
       print('Erreur recherche artisans: $e');
@@ -558,50 +595,6 @@ class ArtisanProvider extends ChangeNotifier {
         .replaceAll('ù', 'u')
         .replaceAll('û', 'u')
         .replaceAll('ç', 'c');
-  }
-
-  bool _matchesMetierOrCategory(
-      Map<String, dynamic> data, String? metier, String? categorie) {
-    if ((metier == null || metier.trim().isEmpty) &&
-        (categorie == null || categorie.trim().isEmpty)) {
-      return false;
-    }
-
-    final artisanMetier = _normalizeString(data['metier']?.toString() ?? '');
-    final artisanCategory =
-        _normalizeString(data['metierCategorie']?.toString() ?? '');
-
-    if (categorie != null && categorie.trim().isNotEmpty) {
-      final categoryNorm = _normalizeString(categorie);
-      if (artisanCategory.contains(categoryNorm)) return true;
-    }
-
-    if (metier != null && metier.trim().isNotEmpty) {
-      final metierNorm = _normalizeString(metier);
-      if (artisanMetier.contains(metierNorm) ||
-          metierNorm.contains(artisanMetier)) {
-        return true;
-      }
-
-      for (final entry in metiersData.entries) {
-        final categoryNorm = _normalizeString(entry.key);
-        if (categoryNorm.contains(metierNorm) ||
-            metierNorm.contains(categoryNorm)) {
-          if (artisanCategory.contains(categoryNorm)) return true;
-        }
-
-        for (final knownMetier in entry.value) {
-          final knownMetierNorm = _normalizeString(knownMetier);
-          if (knownMetierNorm.isNotEmpty &&
-              (artisanMetier.contains(knownMetierNorm) ||
-                  knownMetierNorm.contains(artisanMetier))) {
-            return true;
-          }
-        }
-      }
-    }
-
-    return false;
   }
 
   // Mettre à jour la position GPS actuelle de l'artisan

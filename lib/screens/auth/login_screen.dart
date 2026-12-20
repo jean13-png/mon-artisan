@@ -43,7 +43,11 @@ class _LoginScreenState extends State<LoginScreen> {
 
         // Vérifier si c'est un admin
         if (user != null && user.hasRole('admin')) {
-          context.go(AppRouter.adminDashboard);
+          context.go(
+            authProvider.isAdminMfaVerified
+                ? AppRouter.adminDashboard
+                : AppRouter.adminMfa,
+          );
           return;
         }
 

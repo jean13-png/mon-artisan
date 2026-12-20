@@ -36,6 +36,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
+  bool _acceptedTerms = false;
+  bool _acceptedDataTransfer = false;
 
   @override
   void dispose() {
@@ -50,6 +52,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   Future<void> _handleRegister() async {
     if (!_formKey.currentState!.validate()) return;
+
+    if (!_acceptedTerms || !_acceptedDataTransfer) {
+      _showError('Veuillez accepter les deux consentements obligatoires');
+      return;
+    }
 
     if (_selectedVille == null) {
       _showError('Veuillez sélectionner votre ville');
@@ -81,6 +88,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
       position: position,
       metier: widget.role == 'artisan' ? _selectedMetier : null,
       metierCategorie: widget.role == 'artisan' ? _selectedCategorie : null,
+      consentGiven: _acceptedTerms,
+      dataTransferConsent: _acceptedDataTransfer,
     );
 
     if (!mounted) return;
@@ -266,7 +275,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   // ── Mot de passe ─────────────────────────────────────────
                   CustomTextField(
                     label: 'Mot de passe *',
-                    hint: 'Minimum 6 caractères',
+                    hint: '8 caractères, majuscule, minuscule, chiffre et symbole',
                     controller: _passwordController,
                     obscureText: _obscurePassword,
                     prefixIcon: const Icon(Icons.lock_outline),
@@ -306,6 +315,58 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     },
                   ),
                   const SizedBox(height: 32),
+
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: _acceptedTerms,
+                    onChanged: (value) =>
+                        setState(() => _acceptedTerms = value ?? false),
+                    title: Wrap(
+                      children: [
+                        const Text(
+                          'J’ai lu et j’accepte les ',
+                          style: TextStyle(fontSize: 13),
+                        ),
+                        InkWell(
+                          onTap: () => context.push(AppRouter.termsOfUse),
+                          child: const Text(
+                            'Conditions Générales d’Utilisation',
+                            style: TextStyle(
+                              color: AppColors.primaryBlue,
+                              decoration: TextDecoration.underline,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                        const Text(' et la ', style: TextStyle(fontSize: 13)),
+                        InkWell(
+                          onTap: () => context.push(AppRouter.privacyPolicy),
+                          child: const Text(
+                            'Politique de Confidentialité',
+                            style: TextStyle(
+                              color: AppColors.primaryBlue,
+                              decoration: TextDecoration.underline,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                        const Text(' de Mon Artisan.', style: TextStyle(fontSize: 13)),
+                      ],
+                    ),
+                  ),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: _acceptedDataTransfer,
+                    onChanged: (value) =>
+                        setState(() => _acceptedDataTransfer = value ?? false),
+                    title: const Text(
+                      'J’accepte expressément la collecte de mes données personnelles, leur hébergement sur les serveurs Cloud de Google LLC et le traitement de mes médias par Cloudinary, conformément à l’autorisation APDP n° 2026-677/AT/APDP/DST/SC.',
+                      style: TextStyle(fontSize: 13),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
 
                   // ── Bouton inscription ───────────────────────────────────
                   CustomButton(

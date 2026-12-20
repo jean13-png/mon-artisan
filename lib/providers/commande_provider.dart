@@ -46,6 +46,9 @@ class CommandeProvider extends ChangeNotifier {
   Future<String?> createCommande({
     required String clientId,
     required String artisanId,
+    String? clientContactNom,
+    String? clientContactTelephone,
+    String? clientContactPhotoUrl,
     required String metier,
     String typeCommande = 'panne_connue',
     String titre = '',
@@ -77,6 +80,9 @@ class CommandeProvider extends ChangeNotifier {
         id: '', // Sera généré par Firestore
         clientId: clientId,
         artisanId: artisanId,
+        clientContactNom: clientContactNom,
+        clientContactTelephone: clientContactTelephone,
+        clientContactPhotoUrl: clientContactPhotoUrl,
         metier: metier,
         typeCommande: typeCommande,
         titre: titre,
@@ -755,6 +761,47 @@ class CommandeProvider extends ChangeNotifier {
       return false;
     } finally {
       _unlockOperation(operationKey);
+    }
+  }
+
+  Future<void> annulerToutesCommandesArtisan(String artisanId) async {
+    final snapshot = await FirebaseService.firestore
+        .collection('commandes')
+        .where('artisanId', isEqualTo: artisanId)
+        .where('statut', whereIn: ['en_attente', 'acceptee', 'en_cours'])
+        .get();
+
+    final commandeIds = snapshot.docs.map((doc) => doc.id).toSet();
+    if (commandeIds.isEmpty) return;
+
+    for (var start = 0; start < snapshot.docs.length; start += 500) {
+      final batch = FirebaseService.firestore.batch();
+      final end = (start + 500).clamp(0, snapshot.docs.length);
+      for (final commande in snapshot.docs.sublist(start, end)) {
+        batch.update(commande.reference, {
+          'statut': 'annulee',
+          'updatedAt': Timestamp.now(),
+        });
+      }
+      await batch.commit();
+    }
+
+    final artisanRef =
+        FirebaseService.firestore.collection('artisans').doc(artisanId);
+    final artisanSnapshot = await artisanRef.get();
+    final artisanData = artisanSnapshot.data();
+    final commandeEnCours = artisanData?['commandeEnCours'] as String?;
+    if (artisanSnapshot.exists && commandeIds.contains(commandeEnCours)) {
+      final quota = (artisanData?['prestationsRestantes'] as num?)?.toInt() ??
+          AppConstants.prestationsInitialesArtisan;
+      final now = Timestamp.now();
+      await artisanRef.update({
+        'disponibilite': quota > 0,
+        'commandeEnCours': null,
+        'raisonIndisponibilite': quota > 0 ? null : 'quota_atteint',
+        'dateFinIndisponibilite': now,
+        'updatedAt': now,
+      });
     }
   }
 

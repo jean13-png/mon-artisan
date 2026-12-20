@@ -43,7 +43,6 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
   // Filtres actifs
   late String? _activeVille;
   late String? _activeQuartier;
-  late String? _activeMetier;
   late int _activeRayon;
   final TextEditingController _keywordController = TextEditingController();
   bool _hasSearched = false;
@@ -53,7 +52,6 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
     super.initState();
     _activeVille = widget.ville;
     _activeQuartier = widget.quartier;
-    _activeMetier = widget.metier;
     _activeRayon = widget.rayon;
     _keywordController.text = widget.query ?? widget.metier ?? '';
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -119,8 +117,7 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
 
   Future<void> _searchArtisans() async {
     final keyword = _keywordController.text.trim();
-    final metier = _activeMetier;
-    if (keyword.isEmpty && (metier == null || metier.isEmpty)) {
+    if (keyword.isEmpty) {
       setState(() {
         _hasSearched = false;
       });
@@ -131,7 +128,7 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
     final artisanProvider =
         Provider.of<ArtisanProvider>(context, listen: false);
     await artisanProvider.searchArtisans(
-      metier: metier?.isNotEmpty == true ? metier : keyword,
+      metier: keyword,
       categorie: widget.categorie,
       ville: _activeVille,
       quartier: _activeQuartier,
@@ -142,6 +139,8 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
   }
 
   String get _titre {
+    final keyword = _keywordController.text.trim();
+    if (_hasSearched && keyword.isNotEmpty) return keyword;
     if (widget.categorie != null) return widget.categorie!;
     if (widget.metier != null) return widget.metier!;
     if (widget.query != null && widget.query!.isNotEmpty) return widget.query!;
@@ -154,8 +153,13 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
 
     // Tri
     final sorted = List.from(artisanProvider.artisans);
-    if (_sortBy == 'distance' && _userPosition != null) {
-      sorted.sort((a, b) {
+    sorted.sort((a, b) {
+      final relevanceOrder = artisanProvider
+          .searchRelevanceFor(b)
+          .compareTo(artisanProvider.searchRelevanceFor(a));
+      if (relevanceOrder != 0) return relevanceOrder;
+
+      if (_sortBy == 'distance' && _userPosition != null) {
         final dA = GeolocationService.calculateDistance(
             _userPosition!.latitude,
             _userPosition!.longitude,
@@ -167,10 +171,9 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
             b.position.latitude,
             b.position.longitude);
         return dA.compareTo(dB);
-      });
-    } else {
-      sorted.sort((a, b) => b.noteGlobale.compareTo(a.noteGlobale));
-    }
+      }
+      return b.noteGlobale.compareTo(a.noteGlobale);
+    });
 
     return Scaffold(
       backgroundColor: AppColors.greyLight,

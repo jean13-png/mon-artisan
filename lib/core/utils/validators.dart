@@ -41,8 +41,20 @@ class Validators {
     if (value == null || value.isEmpty) {
       return 'Le mot de passe est requis';
     }
-    if (value.length < 6) {
-      return 'Le mot de passe doit contenir au moins 6 caractères';
+    if (value.length < 8) {
+      return 'Le mot de passe doit contenir au moins 8 caractères';
+    }
+    if (!RegExp(r'[A-Z]').hasMatch(value)) {
+      return 'Ajoutez au moins une lettre majuscule';
+    }
+    if (!RegExp(r'[a-z]').hasMatch(value)) {
+      return 'Ajoutez au moins une lettre minuscule';
+    }
+    if (!RegExp(r'[0-9]').hasMatch(value)) {
+      return 'Ajoutez au moins un chiffre';
+    }
+    if (!RegExp(r'[^A-Za-z0-9]').hasMatch(value)) {
+      return 'Ajoutez au moins un caractère spécial';
     }
     return null;
   }

@@ -13,7 +13,6 @@ ArtisanModel buildArtisan({int? prestationsRestantes, String? commandeEnCours}) 
     metierCategorie: 'Bâtiment',
     description: '',
     experience: 0,
-    tarifs: const {},
     position: const GeoPoint(6.37, 2.39),
     geohash: 's1',
     ville: 'Cotonou',

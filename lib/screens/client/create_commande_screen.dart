@@ -129,6 +129,9 @@ class _CreateCommandeScreenState extends State<CreateCommandeScreen> {
       final commandeId = await commandeProvider.createCommande(
         clientId: user.id,
         artisanId: widget.artisan.userId,
+        clientContactNom: '${user.prenom} ${user.nom}'.trim(),
+        clientContactTelephone: user.telephone,
+        clientContactPhotoUrl: user.photoUrl,
         metier: widget.artisan.metier,
         typeCommande: 'panne_connue',
         titre: widget.artisan.metier,

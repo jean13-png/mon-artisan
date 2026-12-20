@@ -1,13 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:go_router/go_router.dart';
+import '../../core/routes/app_router.dart';
 import '../../core/constants/colors.dart';
 import '../../core/constants/text_styles.dart';
+import '../../core/utils/validators.dart';
 import '../../core/utils/ui_utils.dart';
 import '../../widgets/custom_button.dart';
 import '../../providers/auth_provider.dart';
 
 class ChangePasswordScreen extends StatefulWidget {
-  const ChangePasswordScreen({super.key});
+  final bool isForcedAdminUpdate;
+
+  const ChangePasswordScreen({
+    super.key,
+    this.isForcedAdminUpdate = false,
+  });
 
   @override
   State<ChangePasswordScreen> createState() => _ChangePasswordScreenState();
@@ -37,25 +45,53 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
     return Scaffold(
       backgroundColor: AppColors.surface,
       appBar: AppBar(
-        backgroundColor: AppColors.primaryBlue,
+        backgroundColor: AppColors.surface,
         elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: AppColors.white),
-          onPressed: () => Navigator.pop(context),
-        ),
+        automaticallyImplyLeading: !widget.isForcedAdminUpdate,
+        leading: widget.isForcedAdminUpdate
+            ? null
+            : IconButton(
+                icon: const Icon(Icons.arrow_back, color: AppColors.primaryBlue),
+                onPressed: () => Navigator.pop(context),
+              ),
         title: Text(
           'Changer le mot de passe',
-          style: AppTextStyles.h3.copyWith(color: AppColors.white),
+          style: AppTextStyles.h3,
         ),
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
         child: Form(
           key: _formKey,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const SizedBox(height: 16),
+              Center(
+                child: Column(
+                  children: [
+                    Container(
+                      width: 92,
+                      height: 92,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.white,
+                        borderRadius: BorderRadius.circular(26),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppColors.primaryBlue.withValues(alpha: 0.1),
+                            blurRadius: 22,
+                            offset: const Offset(0, 8),
+                          ),
+                        ],
+                      ),
+                      child: Image.asset('assets/images/logo_mon_artisan.png'),
+                    ),
+                    const SizedBox(height: 18),
+                    Text('Sécurisez votre compte', style: AppTextStyles.h2),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
               Text(
                 'Pour votre sécurité, veuillez saisir votre mot de passe actuel avant de le modifier.',
                 style: AppTextStyles.bodyMedium.copyWith(
@@ -135,10 +171,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                   if (value == null || value.trim().isEmpty) {
                     return 'Veuillez saisir un nouveau mot de passe';
                   }
-                  if (value.length < 6) {
-                    return 'Le mot de passe doit contenir au moins 6 caractères';
-                  }
-                  return null;
+                  return Validators.validatePassword(value);
                 },
               ),
               const SizedBox(height: 24),
@@ -201,7 +234,11 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                                 context,
                                 'Mot de passe modifié avec succès',
                               );
-                              Navigator.pop(context);
+                              if (widget.isForcedAdminUpdate) {
+                                context.go(AppRouter.adminDashboard);
+                              } else {
+                                Navigator.pop(context);
+                              }
                             }
                           } else {
                             if (mounted) {

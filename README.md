@@ -98,8 +98,7 @@ lib/
 - Création et gestion du profil professionnel
 - Réception de commandes géolocalisées
 - Acceptation/Refus de commandes
-- Gestion des revenus
-- Demande de retrait
+- Rappels automatiques pour actualiser la position et améliorer la visibilité
 
 ## Configuration Firestore
 
@@ -114,6 +113,13 @@ lib/
 ### Security Rules
 
 Déployer les règles de sécurité Firestore depuis Firebase Console.
+
+### Rappels automatiques aux artisans
+
+La Cloud Function `remindInactiveArtisans` envoie un rappel de mise à jour de la position
+après un délai aléatoire de 24 h ou 72 h sans activité sur le tableau de bord artisan.
+Déployer avec `firebase deploy --only functions:remindInactiveArtisans`. Les fonctions
+planifiées nécessitent Cloud Scheduler, disponible avec le forfait Firebase Blaze.
 
 ## Build pour production
 

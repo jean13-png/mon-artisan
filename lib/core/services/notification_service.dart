@@ -12,7 +12,7 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   // Initialiser Firebase pour le background isolate
   await Firebase.initializeApp();
   Logger.log("Message reçu en arrière-plan : ${message.messageId}");
-  
+
   // Afficher une notification locale même en arrière-plan
   if (message.notification != null) {
     // Réinitialiser les notifications locales pour l'isolate
@@ -22,7 +22,7 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
     await localNotifs.initialize(
       const InitializationSettings(android: androidInit),
     );
-    
+
     // Afficher la notification
     const AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
       'mon_artisan_channel',
@@ -49,6 +49,7 @@ class NotificationService {
       FlutterLocalNotificationsPlugin();
 
   static bool _isInitialized = false;
+  static bool _nonEssentialNotificationsEnabled = true;
   static StreamSubscription? _notificationsSubscription;
 
   /// Initialiser le service de notifications
@@ -101,11 +102,26 @@ class NotificationService {
   static Future<void> updateUserToken(String userId) async {
     try {
       String? token = await _firebaseMessaging.getToken();
+      final userRef =
+          FirebaseFirestore.instance.collection('users').doc(userId);
+      final userSnapshot = await userRef.get();
+      _nonEssentialNotificationsEnabled =
+          userSnapshot.data()?['nonEssentialNotificationsEnabled'] != false;
+      final updates = <String, dynamic>{
+        'lastActiveAt': FieldValue.serverTimestamp(),
+        'retentionStatus': FieldValue.delete(),
+        'retentionWarningAt': FieldValue.delete(),
+        'retentionReviewAt': FieldValue.delete(),
+        'artisanLocationReminderDueAt': null,
+        'artisanLocationReminderSentAt': null,
+        'artisanLocationReminderClaimedAt': null,
+        'updatedAt': FieldValue.serverTimestamp(),
+      };
       if (token != null) {
-        await FirebaseFirestore.instance.collection('users').doc(userId).update({
-          'fcmToken': token,
-          'updatedAt': FieldValue.serverTimestamp(),
-        });
+        updates['fcmToken'] = token;
+      }
+      await userRef.update(updates);
+      if (token != null) {
         Logger.log('FCM Token mis à jour pour l\'utilisateur $userId');
       }
       // Commencer à écouter les nouvelles notifications pour cet utilisateur
@@ -113,6 +129,10 @@ class NotificationService {
     } catch (e) {
       Logger.log('Erreur lors de la mise à jour du token FCM : $e');
     }
+  }
+
+  static void setNonEssentialNotificationsEnabled(bool enabled) {
+    _nonEssentialNotificationsEnabled = enabled;
   }
 
   /// Écouter les nouvelles notifications dans Firestore
@@ -131,6 +151,10 @@ class NotificationService {
           for (var change in snapshot.docChanges) {
             if (change.type == DocumentChangeType.added) {
               final notification = change.doc.data() as Map<String, dynamic>;
+              if (notification['pushSent'] == true) continue;
+              if (!_shouldShowNotification(notification['type']?.toString())) {
+                continue;
+              }
               final titre = notification['titre'] as String?;
               final message = notification['message'] as String?;
               if (titre != null && message != null) {
@@ -198,6 +222,7 @@ class NotificationService {
   /// Gérer les messages en avant-plan
   static void _handleForegroundMessage(RemoteMessage message) {
     Logger.log('Message reçu en avant-plan: ${message.notification?.title}');
+    if (!_shouldShowNotification(message.data['type']?.toString())) return;
 
     if (message.notification != null) {
       _showLocalNotification(
@@ -212,6 +237,15 @@ class NotificationService {
         payload: message.data['payload']?.toString(),
       );
     }
+  }
+
+  static bool _shouldShowNotification(String? type) {
+    const nonEssentialTypes = {
+      'artisan_location_reminder',
+      'inactive_account_warning',
+    };
+    return _nonEssentialNotificationsEnabled ||
+        !nonEssentialTypes.contains(type);
   }
 
   /// Gérer les messages en arrière-plan

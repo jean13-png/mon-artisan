@@ -524,6 +524,18 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           const Color(0xFF6366F1),
           () => context.push(AppRouter.adminSupport),
         ),
+        _buildActionCard(
+          'Comptes inactifs',
+          Icons.hourglass_bottom_rounded,
+          const Color(0xFFB45309),
+          () => context.push(AppRouter.adminInactiveAccounts),
+        ),
+        _buildActionCard(
+          'Journal de traçabilité',
+          Icons.fact_check_outlined,
+          const Color(0xFF0F766E),
+          () => context.push(AppRouter.adminAuditLogs),
+        ),
       ],
     );
   }
@@ -592,4 +604,3 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 }
-

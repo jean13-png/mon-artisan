@@ -1,4 +1,6 @@
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'notification_service.dart';
 
@@ -11,6 +13,10 @@ class AppInitialization {
 
       // Initialiser Firebase
       await Firebase.initializeApp();
+
+      if (kIsWeb) {
+        await FirebaseAuth.instance.setPersistence(Persistence.SESSION);
+      }
 
       // Initialiser les notifications
       await NotificationService.initialize();

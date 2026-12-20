@@ -1,226 +1,82 @@
-# 🔐 GUIDE DE CONFIGURATION ADMIN
+# Configuration sécurisée de l’administration
 
-## Comment créer le premier compte administrateur
+## Créer le premier compte administrateur
 
-### MÉTHODE 1 : Via Firebase Console (RECOMMANDÉ)
+1. Dans Firebase Console, créer un utilisateur dans **Authentication** avec une adresse e-mail contrôlée par l’organisation et un mot de passe unique, long et généré par un gestionnaire de mots de passe.
+2. Créer le document `users/{UID}` correspondant dans Firestore. Ne pas inscrire de mot de passe, code MFA ou secret dans ce document.
 
-1. **Aller sur Firebase Console**
-   - URL: https://console.firebase.google.com
-   - Sélectionner votre projet "Mon Artisan"
-
-2. **Créer l'utilisateur dans Authentication**
-   - Aller dans "Authentication" → "Users"
-   - Cliquer sur "Add user"
-   - Email: `tossajean13@gmail.com`
-   - Password: `TOSjea13#`
-   - Copier l'UID généré (ex: `abc123def456`)
-
-3. **Créer le document dans Firestore**
-   - Aller dans "Firestore Database"
-   - Collection: `users`
-   - Cliquer sur "Add document"
-   - Document ID: Coller l'UID copié ci-dessus
-   - Ajouter les champs suivants:
+Exemple de champs de profil (remplacer les valeurs fictives) :
 
 ```json
 {
   "roles": ["admin"],
-  "nom": "TOSSA",
-  "prenom": "Jean",
-  "email": "tossajean13@gmail.com",
-  "telephone": "+22997000000",
-  "ville": "Cotonou",
-  "quartier": "Centre",
-  "position": {
-    "_latitude": 6.3703,
-    "_longitude": 2.3912
-  },
+  "isAdmin": true,
+  "nom": "Administrateur",
+  "prenom": "Mon Artisan",
+  "email": "admin@example.invalid",
+  "telephone": "",
   "isActive": true,
-  "contratAccepte": true,
-  "paiementInscription": true,
-  "createdAt": [Timestamp - Now],
-  "updatedAt": [Timestamp - Now]
+  "passwordUpdatedAt": "<timestamp serveur>",
+  "createdAt": "<timestamp serveur>",
+  "updatedAt": "<timestamp serveur>"
 }
 ```
 
-4. **Se connecter dans l'app**
-   - Ouvrir l'application
-   - Email: `tossajean13@gmail.com`
-   - Password: `TOSjea13#`
-   - L'app détecte automatiquement le rôle admin
-   - Redirection vers le dashboard admin
+Le compte admin doit être provisionné uniquement par une personne déjà autorisée dans Firebase Console. Ne pas transformer un compte utilisateur en administrateur depuis l’application.
 
----
+## Authentification à deux facteurs (TOTP)
 
-### MÉTHODE 2 : Via l'application (Inscription normale puis modification)
+À la première connexion, l’administrateur est dirigé vers l’écran de configuration MFA :
 
-1. **S'inscrire comme client**
-   - Ouvrir l'app
-   - S'inscrire avec email: `tossajean13@gmail.com`
-   - Remplir les informations
+1. Installer une application TOTP (Aegis, Google Authenticator, Microsoft Authenticator ou équivalent).
+2. Ajouter un compte « Mon Artisan » avec la clé affichée par l’application.
+3. Saisir le code à 6 chiffres pour valider l’enrôlement.
 
-2. **Modifier le rôle dans Firestore**
-   - Aller sur Firebase Console
-   - Firestore Database → Collection `users`
-   - Trouver le document avec email `tossajean13@gmail.com`
-   - Modifier le champ `roles`:
-     - Avant: `["client"]`
-     - Après: `["admin"]`
+Les connexions ultérieures exigent un nouveau code TOTP ; la validation est valable au maximum 12 heures dans la session en cours. Les secrets MFA sont chiffrés côté Cloud Functions avec AES-256-GCM et la collection `admin_mfa` n’est pas accessible depuis les clients Firestore. En cas de perte du second facteur, un opérateur autorisé doit vérifier l’identité de l’administrateur, puis supprimer son document `admin_mfa/{UID}` et les champs `adminMfaVerifiedAuthTime` / `adminMfaVerifiedAt` du profil via Firebase Console. La prochaine connexion imposera un nouvel enrôlement.
 
-3. **Se reconnecter**
-   - Fermer l'app complètement
-   - Rouvrir l'app
-   - Se connecter
-   - Redirection automatique vers dashboard admin
+Générer une clé de chiffrement de 32 octets et la configurer comme secret Firebase. Ne jamais la placer dans le dépôt, `.env`, une capture d’écran ou un ticket :
 
----
-
-## 🎯 ACCÈS AU DASHBOARD ADMIN
-
-### Flux de connexion
-
-```
-┌─────────────────────────┐
-│  Ouvrir l'application   │
-└───────────┬─────────────┘
-            │
-            ▼
-┌─────────────────────────┐
-│  Écran de connexion     │
-│  Email: admin@...       │
-│  Password: ****         │
-└───────────┬─────────────┘
-            │
-            ▼
-┌─────────────────────────┐
-│  Splash Screen          │
-│  Détection du rôle      │
-└───────────┬─────────────┘
-            │
-            ▼
-┌─────────────────────────┐
-│  roles.contains('admin')│
-│  = true                 │
-└───────────┬─────────────┘
-            │
-            ▼
-┌─────────────────────────┐
-│  Dashboard Admin        │
-│  ✓ Statistiques         │
-│  ✓ Validation artisans  │
-│  ✓ Gestion agents       │
-│  ✓ Signalements         │
-│  ✓ Transactions         │
-└─────────────────────────┘
+```sh
+openssl rand -base64 32
+firebase functions:secrets:set ADMIN_MFA_ENCRYPTION_KEY
 ```
 
----
+À la seconde commande, coller la valeur générée dans l’invite privée de Firebase CLI.
 
-## 👥 CRÉER D'AUTRES ADMINS
+## Suppression de compte et médias Cloudinary
 
-Pour créer des comptes admin supplémentaires :
+L’écran **Confidentialité et données** demande une première confirmation, puis le mot de passe actuel et la saisie de `SUPPRIMER`. La Cloud Function exige une authentification récente, efface les documents liés, leurs sous-collections, les médias référencés sur les URLs Cloudinary standard et le compte Firebase Authentication. La trace d’audit de suppression est anonyme.
 
-1. Répéter la MÉTHODE 1 avec un nouvel email
-2. Ou modifier un compte existant en ajoutant le rôle "admin"
+Avant le déploiement, créer ces secrets à partir du tableau **API Keys** du compte Cloudinary :
 
-**Exemple : Admin avec plusieurs rôles**
-```json
-{
-  "roles": ["admin", "client"],
-  ...
-}
+```sh
+firebase functions:secrets:set CLOUDINARY_CLOUD_NAME
+firebase functions:secrets:set CLOUDINARY_API_KEY
+firebase functions:secrets:set CLOUDINARY_API_SECRET
 ```
 
-L'utilisateur pourra choisir son profil au démarrage.
+L’effacement Cloudinary échoue de façon explicite si une suppression média échoue ; les documents Firestore et le compte Auth ne sont alors pas supprimés, afin de permettre une nouvelle tentative. Les médias doivent être enregistrés dans Firestore sous leurs URLs Cloudinary `res.cloudinary.com` pour être repérés. Ne pas publier de secrets Cloudinary dans l’application Flutter.
 
----
+## Inactivité et rétention
 
-## 🔒 SÉCURITÉ
+La décision fonctionnelle retenue est **revue administrative à J+180, sans suppression automatique des comptes**. La tâche planifiée signale les comptes concernés et envoie un avertissement push à partir de J+165 lorsque le token FCM est disponible. La revue et la réinitialisation du compteur sont disponibles dans le tableau de bord admin. Aucun e-mail de rappel d’inactivité n’est configuré.
 
-### Règles Firestore à configurer
+Les journaux d’audit expirés au bout de 60 jours sont supprimés après confirmation d’un administrateur depuis **Journal de traçabilité**. La fonction vérifie le rôle admin et le second facteur avant toute suppression.
 
-```javascript
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    
-    // Fonction helper pour vérifier le rôle
-    function hasRole(role) {
-      return request.auth != null && 
-             get(/databases/$(database)/documents/users/$(request.auth.uid))
-             .data.roles.hasAny([role]);
-    }
-    
-    // Seuls les admins peuvent lire tous les users
-    match /users/{userId} {
-      allow read: if request.auth != null;
-      allow write: if request.auth.uid == userId || hasRole('admin');
-    }
-    
-    // Seuls les admins peuvent modifier les artisans (validation)
-    match /artisans/{artisanId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null;
-      allow update: if hasRole('admin') || 
-                       get(/databases/$(database)/documents/artisans/$(artisanId))
-                       .data.userId == request.auth.uid;
-    }
-    
-    // Seuls les admins peuvent lire les agents
-    match /agents/{agentId} {
-      allow read, write: if hasRole('admin');
-    }
-    
-    // Seuls les admins peuvent lire tous les paiements
-    match /paiements/{paiementId} {
-      allow read: if hasRole('admin') || 
-                     resource.data.userId == request.auth.uid;
-      allow write: if request.auth != null;
-    }
-  }
-}
+Les comptes administrateurs doivent renouveler leur mot de passe au moins tous les 90 jours. L’absence de `passwordUpdatedAt` est traitée comme un mot de passe expiré ; le renseigner via un outil d’administration fiable lors du provisionnement initial. Après revalidation du mot de passe actuel, l’application appelle `updateAdminPassword`, qui applique la politique côté serveur, change le mot de passe Firebase Authentication et écrit l’horodatage côté serveur. Les clients ne peuvent pas modifier directement ce champ Firestore.
+
+Dans Firebase Console, activer et imposer la politique de mot de passe Firebase Authentication (longueur minimale 8, majuscule, minuscule, chiffre et caractère spécial, avec enforcement côté serveur). Les validateurs de l’application améliorent l’expérience mais ne remplacent pas cette configuration serveur.
+
+Avant validation légale, vérifier dans les consoles Cloudinary et FedaPay leurs régions de traitement et conditions de transfert. La politique de confidentialité signale l’usage de Cloudinary pour les médias et le transfert limité d’identifiant/e-mail/téléphone vers FedaPay à l’initiative d’une recharge ; toute évolution de ces sous-traitants doit être reflétée dans les mentions légales et le consentement.
+
+## Déploiement
+
+Après configuration des secrets et vérification du projet Firebase actif :
+
+```sh
+firebase deploy --only functions,firestore:rules
 ```
 
----
+Les règles à déployer sont celles de la racine du dépôt (`firestore.rules`). Ne pas remplacer ces règles par d’anciens exemples permissifs qui autorisent tous les utilisateurs connectés à lire les profils privés.
 
-## 📱 FONCTIONNALITÉS DU DASHBOARD ADMIN
-
-### Vue d'ensemble
-- ✅ Nombre total d'artisans
-- ✅ Artisans en attente de validation
-- ✅ Nombre total de clients
-- ✅ Nombre total de commandes
-- ✅ Revenus totaux (commissions)
-
-### Actions rapides
-- ⏳ Valider les artisans (en développement)
-- ⏳ Gérer les agents terrain (en développement)
-- ⏳ Signalements et litiges (en développement)
-- ⏳ Voir toutes les transactions (en développement)
-
----
-
-## 🚀 PROCHAINES ÉTAPES
-
-1. ✅ Dashboard admin créé
-2. ✅ Détection automatique du rôle
-3. ⏳ Écran de validation des artisans
-4. ⏳ Écran de gestion des agents
-5. ⏳ Écran des signalements
-6. ⏳ Écran des transactions détaillées
-
----
-
-## 📞 SUPPORT
-
-En cas de problème :
-1. Vérifier que le rôle "admin" est bien dans le tableau `roles`
-2. Vérifier que l'UID dans Firestore correspond à l'UID dans Authentication
-3. Se déconnecter et se reconnecter
-4. Vider le cache de l'app
-
----
-
-**Créé le : 5 Mai 2026**
-**Version : 1.0.0**
-
+La première connexion MFA, la suppression d’un compte et la purge des journaux dépendent du déploiement des Cloud Functions et des règles. Vérifier également dans Firebase Console que les secrets listés ci-dessus sont disponibles pour les fonctions déployées.

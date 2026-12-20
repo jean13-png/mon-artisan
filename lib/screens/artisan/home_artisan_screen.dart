@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../core/services/notification_service.dart';
 import '../../core/constants/colors.dart';
 import '../../core/constants/text_styles.dart';
 import '../../core/routes/app_router.dart';
@@ -25,7 +26,8 @@ class HomeArtisanScreen extends StatefulWidget {
   State<HomeArtisanScreen> createState() => _HomeArtisanScreenState();
 }
 
-class _HomeArtisanScreenState extends State<HomeArtisanScreen> {
+class _HomeArtisanScreenState extends State<HomeArtisanScreen>
+    with WidgetsBindingObserver {
   int _unreadNotificationsCount = 0;
   int _unreadMessagesCount = 0;
   bool _autoRefreshActive = true;
@@ -33,9 +35,11 @@ class _HomeArtisanScreenState extends State<HomeArtisanScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
       if (authProvider.userModel != null && authProvider.userModel!.isArtisan) {
+        _recordArtisanActivity();
         _loadArtisanData();
         _checkLocationPermission();
         _loadUnreadCounts();
@@ -47,7 +51,22 @@ class _HomeArtisanScreenState extends State<HomeArtisanScreen> {
   @override
   void dispose() {
     _autoRefreshActive = false;
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _recordArtisanActivity();
+    }
+  }
+
+  void _recordArtisanActivity() {
+    final user = Provider.of<AuthProvider>(context, listen: false).userModel;
+    if (user?.isArtisan == true) {
+      NotificationService.updateUserToken(user!.id);
+    }
   }
 
   void _startAutoRefresh() {
@@ -232,9 +251,6 @@ class _HomeArtisanScreenState extends State<HomeArtisanScreen> {
               case 'profile':
                 context.push(AppRouter.editProfile);
                 break;
-              case 'revenus':
-                context.push(AppRouter.revenus);
-                break;
               case 'switch_client':
                 context.go(AppRouter.homeClient);
                 break;
@@ -250,8 +266,6 @@ class _HomeArtisanScreenState extends State<HomeArtisanScreen> {
           itemBuilder: (context) => [
             _menuItem('profile', Icons.person_outline, 'Mon profil',
                 AppColors.primaryBlue),
-            _menuItem('revenus', Icons.account_balance_wallet_outlined,
-                'Mes revenus', AppColors.success),
             if (user.isClient)
               _menuItem('switch_client', Icons.swap_horiz, 'Mode Client',
                   AppColors.primaryBlue),
@@ -643,6 +657,10 @@ class _HomeArtisanScreenState extends State<HomeArtisanScreen> {
                   : ElevatedButton.icon(
                       onPressed: () async {
                         final success = await artisanProvider.updateLocation();
+                        if (success) {
+                          await NotificationService.updateUserToken(
+                              artisan.userId);
+                        }
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
@@ -667,79 +685,6 @@ class _HomeArtisanScreenState extends State<HomeArtisanScreen> {
                         padding: const EdgeInsets.symmetric(vertical: 12),
                       ),
                     ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildRevenusCard(BuildContext context, dynamic artisan) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Container(
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF1A3C6E), Color(0xFF2563A8)],
-          ),
-          borderRadius: BorderRadius.circular(18),
-          boxShadow: [
-            BoxShadow(
-              color: AppColors.primaryBlue.withOpacity(0.3),
-              blurRadius: 16,
-              offset: const Offset(0, 6),
-            ),
-          ],
-        ),
-        padding: const EdgeInsets.all(22),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Revenus disponibles',
-                      style: AppTextStyles.bodySmall
-                          .copyWith(color: AppColors.white.withOpacity(0.75))),
-                  const SizedBox(height: 6),
-                  Text(
-                    '${artisan.revenusDisponibles.toStringAsFixed(0)} FCFA',
-                    style: AppTextStyles.h1
-                        .copyWith(color: AppColors.white, fontSize: 26),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Total : ${artisan.revenusTotal.toStringAsFixed(0)} FCFA',
-                    style: AppTextStyles.bodySmall
-                        .copyWith(color: AppColors.white.withOpacity(0.6)),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            ElevatedButton(
-              onPressed: artisan.revenusDisponibles > 0
-                  ? () => context.push(AppRouter.revenus)
-                  : null,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.white,
-                disabledBackgroundColor: AppColors.white.withOpacity(0.3),
-                foregroundColor: AppColors.primaryBlue,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10)),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                elevation: 0,
-              ),
-              child: Text('Retirer',
-                  style: AppTextStyles.button.copyWith(
-                      color: artisan.revenusDisponibles > 0
-                          ? AppColors.primaryBlue
-                          : AppColors.white.withOpacity(0.5),
-                      fontSize: 14)),
             ),
           ],
         ),

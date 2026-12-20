@@ -44,7 +44,7 @@ class _ChatScreenState extends State<ChatScreen> {
   final AudioRecorder _audioRecorder = AudioRecorder();
   String? _recordFilePath;
   DateTime? _recordingStartTime;
-  
+
   final Map<String, AudioPlayer> _audioPlayers = {};
   final Map<String, bool> _isPlaying = {};
   final Map<String, Duration> _audioDurations = {};
@@ -136,12 +136,12 @@ class _ChatScreenState extends State<ChatScreen> {
 
         final dir = await getApplicationDocumentsDirectory();
         _recordFilePath = '${dir.path}/audio_${DateTime.now().millisecondsSinceEpoch}.m4a';
-        
+
         await _audioRecorder.start(
           const RecordConfig(encoder: AudioEncoder.aacLc),
           path: _recordFilePath!,
         );
-        
+
         if (mounted) {
           setState(() {
             _isStartingRecording = false;
@@ -195,7 +195,7 @@ class _ChatScreenState extends State<ChatScreen> {
     }
 
     if (!_isRecording) return;
-    
+
     try {
       final path = await _audioRecorder.stop();
       final duration = _recordingStartTime != null 
@@ -206,7 +206,7 @@ class _ChatScreenState extends State<ChatScreen> {
         _isRecording = false;
         _recordingStartTime = null;
       });
-      
+
       // Si l'enregistrement est trop court (moins de 1 seconde), on ignore
       if (duration.inSeconds < 1) {
         Logger.log('[INFO] Enregistrement trop court, annulé.');
@@ -221,16 +221,16 @@ class _ChatScreenState extends State<ChatScreen> {
       if (path != null && _chatId != null) {
         final authProvider = Provider.of<AuthProvider>(context, listen: false);
         final currentUserId = authProvider.userModel!.id;
-        
+
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Envoi du vocal en cours...'), duration: Duration(seconds: 2)),
           );
         }
-        
+
         // Upload vers Cloudinary au lieu de Firebase
         final audioUrl = await CloudinaryService.uploadAudio(path, 'chat_audios/$_chatId');
-        
+
         await ChatService.sendMessage(
           chatId: _chatId!,
           senderId: currentUserId,
@@ -239,7 +239,7 @@ class _ChatScreenState extends State<ChatScreen> {
           type: 'audio',
           audioUrl: audioUrl,
         );
-        
+
         _scrollToBottom();
       }
     } catch (e) {
@@ -252,40 +252,6 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  // Filtre anti-contournement : détecte les numéros de téléphone et liens
-  bool _containsForbiddenContent(String text) {
-    // Regex pour détecter les numéros de téléphone (formats variés)
-    final phonePatterns = [
-      RegExp(r'\b\d{8,}\b'), // 8 chiffres ou plus consécutifs
-      RegExp(r'\b\d{2}[\s\-\.]\d{2}[\s\-\.]\d{2}[\s\-\.]\d{2}\b'), // Format XX XX XX XX
-      RegExp(r'\+?\d{1,4}[\s\-\.]?\(?\d{1,4}\)?[\s\-\.]?\d{1,4}[\s\-\.]?\d{1,9}'), // Format international
-      RegExp(r'\b(whatsapp|telegram|viber|signal)\b', caseSensitive: false), // Apps de messagerie
-    ];
-
-    // Regex pour détecter les liens et URLs
-    final linkPatterns = [
-      RegExp(r'https?://[^\s]+', caseSensitive: false),
-      RegExp(r'www\.[^\s]+', caseSensitive: false),
-      RegExp(r'\b[a-zA-Z0-9\-]+\.(com|net|org|bj|fr)[^\s]*', caseSensitive: false),
-    ];
-
-    // Vérifier les numéros de téléphone
-    for (var pattern in phonePatterns) {
-      if (pattern.hasMatch(text)) {
-        return true;
-      }
-    }
-
-    // Vérifier les liens
-    for (var pattern in linkPatterns) {
-      if (pattern.hasMatch(text)) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-
   Future<void> _sendMessage() async {
     final text = _messageController.text.trim();
     if (text.isEmpty) return;
@@ -293,49 +259,14 @@ class _ChatScreenState extends State<ChatScreen> {
     if (_chatId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('Impossible d\'envoyer : conversation non initialisée.'),
+          content: const Text(
+              'Impossible d\'envoyer : conversation non initialisée.'),
           backgroundColor: AppColors.error,
           action: SnackBarAction(
             label: 'Réessayer',
             textColor: AppColors.white,
             onPressed: _initializeChat,
           ),
-        ),
-      );
-      return;
-    }
-
-    // Vérifier si le message contient du contenu interdit
-    if (_containsForbiddenContent(text)) {
-      showDialog(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Row(
-            children: [
-              Icon(Icons.warning, color: AppColors.error),
-              const SizedBox(width: 8),
-              Text(
-                'Contenu interdit',
-                style: AppTextStyles.h3.copyWith(color: AppColors.error),
-              ),
-            ],
-          ),
-          content: Text(
-            'Vous ne pouvez pas partager de numéros de téléphone, liens externes ou applications de messagerie.\n\nPour votre sécurité et celle de l\'artisan, toutes les communications doivent se faire via la messagerie Mon Artisan.',
-            style: AppTextStyles.bodyMedium,
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(
-                'Compris',
-                style: AppTextStyles.bodyMedium.copyWith(
-                  color: AppColors.primaryBlue,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
         ),
       );
       return;
@@ -508,53 +439,6 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
       body: Column(
         children: [
-          // Message d'avertissement avec apparence douce
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: AppColors.warning.withOpacity(0.1),
-              border: Border(
-                left: BorderSide(
-                  color: AppColors.warning,
-                  width: 4,
-                ),
-              ),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  Icons.info_outline,
-                  color: AppColors.warning,
-                  size: 24,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Communication officielle',
-                        style: AppTextStyles.bodyMedium.copyWith(
-                          color: AppColors.greyDark,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Toutes les transactions et communications doivent se faire uniquement via Mon Artisan. Tout échange externe (WhatsApp, appel, SMS) dégage la plateforme de toute responsabilité en cas de litige.',
-                        style: AppTextStyles.bodySmall.copyWith(
-                          color: AppColors.greyDark,
-                          height: 1.4,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
           Expanded(
             child: StreamBuilder<QuerySnapshot>(
               stream: FirebaseFirestore.instance
@@ -729,7 +613,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _showQuoteOptions(BuildContext context) {
     final commandeProvider = Provider.of<CommandeProvider>(context, listen: false);
-    
+
     // Trouver la commande la plus récente avec cet utilisateur qui n'est pas encore terminée/validée/annulée
     final activeCommandes = commandeProvider.commandes.where(
       (c) => c.clientId == widget.otherUserId && 
@@ -869,7 +753,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final player = AudioPlayer();
       _audioPlayers[messageId] = player;
       _isPlaying[messageId] = false;
-      
+
       player.onDurationChanged.listen((d) {
         if (mounted) setState(() => _audioDurations[messageId] = d);
       });
@@ -884,14 +768,14 @@ class _ChatScreenState extends State<ChatScreen> {
           });
         }
       });
-      
+
       player.setSourceUrl(audioUrl);
     }
-    
+
     final isPlaying = _isPlaying[messageId] ?? false;
     final position = _audioPositions[messageId] ?? Duration.zero;
     final duration = _audioDurations[messageId] ?? Duration.zero;
-    
+
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [

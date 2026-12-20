@@ -21,8 +21,13 @@ import '../../screens/admin/agents_management_screen.dart';
 import '../../screens/admin/users_management_screen.dart';
 import '../../screens/admin/admin_reports_screen.dart';
 import '../../screens/admin/admin_transactions_screen.dart';
+import '../../screens/admin/admin_annulation_feedbacks_screen.dart';
+import '../../screens/admin/admin_support_screen.dart';
+import '../../screens/admin/inactive_accounts_screen.dart';
+import '../../screens/admin/audit_logs_screen.dart';
+import '../../screens/admin/admin_mfa_screen.dart';
 import '../../screens/artisan/commande_detail_screen.dart';
-import '../../screens/artisan/revenus_screen.dart';
+import '../../screens/artisan/envoyer_devis_screen.dart';
 import '../../screens/artisan/complete_profile_screen.dart';
 import '../../screens/client/commandes_history_screen.dart';
 import '../../screens/client/rate_artisan_screen.dart';
@@ -30,9 +35,10 @@ import '../../screens/shared/notifications_screen.dart';
 import '../../screens/shared/edit_profile_screen.dart';
 import '../../screens/shared/settings_screen.dart';
 import '../../screens/shared/chat_screen.dart';
+import '../../screens/shared/change_password_screen.dart';
 import '../../screens/shared/location_picker_screen.dart';
-import '../../screens/shared/privacy_policy_screen.dart';
-import '../../screens/shared/terms_of_use_screen.dart';
+import '../../screens/shared/legal_info_screen.dart';
+import '../../screens/shared/privacy_data_screen.dart';
 import '../../models/artisan_model.dart';
 import '../../models/commande_model.dart';
 
@@ -60,7 +66,7 @@ class AppRouter {
   static const String homeArtisan = '/home-artisan';
   static const String quotaRecharge = '/artisan/recharge';
   static const String commandeDetail = '/commande-detail';
-  static const String revenus = '/revenus';
+  static const String envoyerDevis = '/artisan/envoyer-devis';
   static const String completeProfile = '/complete-profile';
 
   // ── Routes protégées : admin ───────────────────────────────────────────────
@@ -70,14 +76,24 @@ class AppRouter {
   static const String adminManageUsers = '/admin/manage-users';
   static const String adminReports = '/admin/reports';
   static const String adminTransactions = '/admin/transactions';
+  static const String adminAnnulationFeedbacks = '/admin/annulation-feedbacks';
+  static const String adminSupport = '/admin/support';
+  static const String adminInactiveAccounts = '/admin/inactive-accounts';
+  static const String adminAuditLogs = '/admin/audit-logs';
 
   // ── Routes protégées : communes ────────────────────────────────────────────
   static const String notifications = '/notifications';
   static const String editProfile = '/edit-profile';
   static const String settings = '/settings';
+  static const String changePassword = '/change-password';
   static const String chat = '/chat';
   static const String privacyPolicy = '/privacy-policy';
   static const String termsOfUse = '/terms-of-use';
+  static const String cookiePolicy = '/politique-cookies';
+  static const String legalNotice = '/mentions-legales';
+  static const String privacyData = '/confidentialite-donnees';
+  static const String expiredPassword = '/admin/password-expire';
+  static const String adminMfa = '/admin/verification';
 
   // ── Ensembles de routes par niveau d'accès ────────────────────────────────
   static const _publicRoutes = {
@@ -89,6 +105,8 @@ class AppRouter {
     contratEngagement,
     privacyPolicy,
     termsOfUse,
+    cookiePolicy,
+    legalNotice,
   };
   static const _adminRoutes = {
     adminDashboard,
@@ -97,6 +115,10 @@ class AppRouter {
     adminManageUsers,
     adminReports,
     adminTransactions,
+    adminAnnulationFeedbacks,
+    adminSupport,
+    adminInactiveAccounts,
+    adminAuditLogs,
   };
   static const _clientRoutes = {
     homeClient,
@@ -112,7 +134,7 @@ class AppRouter {
   static const _artisanRoutes = {
     homeArtisan,
     quotaRecharge,
-    revenus,
+    envoyerDevis,
     completeProfile,
   };
 
@@ -188,6 +210,22 @@ class AppRouter {
             builder: (context, state) => const AdminTransactionsScreen(),
           ),
           GoRoute(
+            path: adminAnnulationFeedbacks,
+            builder: (context, state) => const AdminAnnulationFeedbacksScreen(),
+          ),
+          GoRoute(
+            path: adminSupport,
+            builder: (context, state) => const AdminSupportScreen(),
+          ),
+          GoRoute(
+            path: adminInactiveAccounts,
+            builder: (context, state) => const InactiveAccountsScreen(),
+          ),
+          GoRoute(
+            path: adminAuditLogs,
+            builder: (context, state) => const AuditLogsScreen(),
+          ),
+          GoRoute(
             path: allCategories,
             builder: (context, state) => const AllCategoriesScreen(),
           ),
@@ -244,6 +282,16 @@ class AppRouter {
             },
           ),
           GoRoute(
+            path: envoyerDevis,
+            builder: (context, state) {
+              final commande = state.extra as CommandeModel?;
+              if (commande == null) {
+                return const _ErrorScreen(message: 'Commande introuvable');
+              }
+              return EnvoyerDevisScreen(commande: commande);
+            },
+          ),
+          GoRoute(
             path: commandesHistory,
             builder: (context, state) {
               final isArtisan = state.uri.queryParameters['role'] == 'artisan';
@@ -255,16 +303,16 @@ class AppRouter {
             builder: (context, state) => const NotificationsScreen(),
           ),
           GoRoute(
-            path: revenus,
-            builder: (context, state) => const RevenusScreen(),
-          ),
-          GoRoute(
             path: editProfile,
             builder: (context, state) => const EditProfileScreen(),
           ),
           GoRoute(
             path: settings,
             builder: (context, state) => const SettingsScreen(),
+          ),
+          GoRoute(
+            path: changePassword,
+            builder: (context, state) => const ChangePasswordScreen(),
           ),
           GoRoute(
             path: completeProfile,
@@ -302,11 +350,42 @@ class AppRouter {
           ),
           GoRoute(
             path: privacyPolicy,
-            builder: (context, state) => const PrivacyPolicyScreen(),
+              builder: (context, state) => LegalInfoScreen(
+                document: state.uri.queryParameters['document'],
+            ),
           ),
           GoRoute(
             path: termsOfUse,
-            builder: (context, state) => const TermsOfUseScreen(),
+            builder: (context, state) => const LegalInfoScreen(
+                document: 'terms',
+              ),
+            ),
+            GoRoute(
+              path: cookiePolicy,
+              builder: (context, state) => const LegalInfoScreen(
+                document: 'cookies',
+              ),
+            ),
+            GoRoute(
+              path: legalNotice,
+              builder: (context, state) => const LegalInfoScreen(
+                document: 'legal',
+              ),
+            ),
+            GoRoute(
+              path: privacyData,
+              builder: (context, state) => const PrivacyDataScreen(),
+            ),
+            GoRoute(
+              path: adminMfa,
+              builder: (context, state) => const AdminMfaScreen(),
+            ),
+            GoRoute(
+              path: expiredPassword,
+              builder: (context, state) => const ChangePasswordScreen(
+                isForcedAdminUpdate: true,
+              ),
+            ),
           ),
         ],
       );
@@ -314,6 +393,8 @@ class AppRouter {
   // ── Auth guard ────────────────────────────────────────────────────────────
   static String? _guard(AuthProvider auth, String location) {
     final path = Uri.parse(location).path;
+
+    if (path == adminMfa && !auth.isAuthenticated) return login;
 
     // 1. Routes publiques → toujours autorisées
     if (_publicRoutes.contains(path)) return null;
@@ -331,6 +412,17 @@ class AppRouter {
     }
 
     final user = auth.userModel!;
+    if (path == adminMfa) {
+      return user.hasRole('admin') ? null : _defaultRouteForUser(user);
+    }
+    if (user.hasRole('admin') && !auth.isAdminMfaVerified) {
+      return adminMfa;
+    }
+    if (user.hasRole('admin') &&
+        auth.isAdminPasswordExpired &&
+        path != expiredPassword) {
+      return expiredPassword;
+    }
 
     // 5. Routes admin
     if (_adminRoutes.any((r) => path.startsWith(r))) {

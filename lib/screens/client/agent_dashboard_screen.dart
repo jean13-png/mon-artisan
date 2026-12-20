@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import '../../core/constants/colors.dart';
 import '../../core/constants/text_styles.dart';
 import '../../providers/auth_provider.dart';
@@ -34,44 +34,16 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen> {
       final user = authProvider.userModel;
       if (user == null) return;
 
-      // Récupérer tous les artisans parrainés par cet agent qui ont payé
-      final prospectsSnapshot = await FirebaseFirestore.instance
-          .collection('users')
-          .where('roles', arrayContains: 'artisan')
-          .where('agentParrainId', isEqualTo: user.id)
-          .where('paiementInscription', isEqualTo: true)
-          .get();
-
-      _totalProspects = prospectsSnapshot.docs.length;
-      
-      // Calculer les revenus (300F par prospect)
+      final result = await FirebaseFunctions.instance
+          .httpsCallable('getAgentDashboardStats')
+          .call();
+      final data = Map<String, dynamic>.from(result.data as Map);
+      _totalProspects = data['totalProspects'] as int? ?? 0;
       _revenuTotal = _totalProspects * 300.0;
-
-      // Statistiques journalières et mensuelles
-      final now = DateTime.now();
-      final todayStart = DateTime(now.year, now.month, now.day);
-      final monthStart = DateTime(now.year, now.month, 1);
-
-      int dailyCount = 0;
-      int monthlyCount = 0;
-
-      for (var doc in prospectsSnapshot.docs) {
-        final data = doc.data();
-        final datePaiement = (data['datePaiementInscription'] as Timestamp?)?.toDate();
-        
-        if (datePaiement != null) {
-          if (datePaiement.isAfter(todayStart)) dailyCount++;
-          if (datePaiement.isAfter(monthStart)) monthlyCount++;
-        }
-      }
-
-      _revenuJournalier = dailyCount * 300.0;
-      _revenuMensuel = monthlyCount * 300.0;
-
-      // Récupérer les 5 derniers prospects
-      _recentProspects = prospectsSnapshot.docs
-          .map((doc) => doc.data())
-          .take(5)
+      _revenuJournalier = (data['dailyCount'] as int? ?? 0) * 300.0;
+      _revenuMensuel = (data['monthlyCount'] as int? ?? 0) * 300.0;
+      _recentProspects = (data['recentProspects'] as List<dynamic>? ?? [])
+          .map((prospect) => Map<String, dynamic>.from(prospect as Map))
           .toList();
 
     } catch (e) {

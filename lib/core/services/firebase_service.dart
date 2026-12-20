@@ -3,8 +3,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 
-import 'package:mon_artisan_app/firebase_options.dart';
-
 class FirebaseService {
   static FirebaseAuth get _auth => FirebaseAuth.instance;
   static FirebaseFirestore get _firestore => FirebaseFirestore.instance;
@@ -17,26 +15,31 @@ class FirebaseService {
 
   // Firestore
   static FirebaseFirestore get firestore => _firestore;
-  
+
   // Collections
-  static CollectionReference get usersCollection => _firestore.collection('users');
-  static CollectionReference get artisansCollection => _firestore.collection('artisans');
-  static CollectionReference get commandesCollection => _firestore.collection('commandes');
-  static CollectionReference get metiersCollection => _firestore.collection('metiers');
-  static CollectionReference get avisCollection => _firestore.collection('avis');
-  static CollectionReference get notificationsCollection => _firestore.collection('notifications');
-  static CollectionReference get villesCollection => _firestore.collection('villes');
+  static CollectionReference get usersCollection =>
+      _firestore.collection('users');
+  static CollectionReference get artisansCollection =>
+      _firestore.collection('artisans');
+  static CollectionReference get commandesCollection =>
+      _firestore.collection('commandes');
+  static CollectionReference get metiersCollection =>
+      _firestore.collection('metiers');
+  static CollectionReference get avisCollection =>
+      _firestore.collection('avis');
+  static CollectionReference get notificationsCollection =>
+      _firestore.collection('notifications');
+  static CollectionReference get villesCollection =>
+      _firestore.collection('villes');
 
   // Storage
   static FirebaseStorage get storage => _storage;
-  
+
   // Initialize Firebase
   static Future<void> initialize() async {
     try {
       if (Firebase.apps.isEmpty) {
-        await Firebase.initializeApp(
-          options: DefaultFirebaseOptions.currentPlatform,
-        );
+        await Firebase.initializeApp();
       }
     } catch (e) {
       if (!e.toString().contains('duplicate-app')) {
@@ -46,7 +49,8 @@ class FirebaseService {
   }
 
   // Sign In with Email
-  static Future<UserCredential> signInWithEmail(String email, String password) async {
+  static Future<UserCredential> signInWithEmail(
+      String email, String password) async {
     return await _auth.signInWithEmailAndPassword(
       email: email,
       password: password,
@@ -54,7 +58,8 @@ class FirebaseService {
   }
 
   // Sign Up with Email
-  static Future<UserCredential> signUpWithEmail(String email, String password) async {
+  static Future<UserCredential> signUpWithEmail(
+      String email, String password) async {
     return await _auth.createUserWithEmailAndPassword(
       email: email,
       password: password,
@@ -68,6 +73,7 @@ class FirebaseService {
 
   // Reset Password
   static Future<void> resetPassword(String email) async {
+    await _auth.setLanguageCode('fr');
     await _auth.sendPasswordResetEmail(email: email);
   }
 
@@ -75,10 +81,10 @@ class FirebaseService {
   static Future<String> uploadProfilePhoto(String userId, dynamic file) async {
     try {
       final ref = _storage.ref().child('profile_photos/$userId.jpg');
-      
+
       // Upload file
       await ref.putFile(file);
-      
+
       // Get download URL
       final downloadUrl = await ref.getDownloadURL();
       return downloadUrl;
@@ -88,17 +94,19 @@ class FirebaseService {
   }
 
   // Upload Commande Photos
-  static Future<List<String>> uploadCommandePhotos(String commandeId, List<dynamic> files) async {
+  static Future<List<String>> uploadCommandePhotos(
+      String commandeId, List<dynamic> files) async {
     try {
       final List<String> urls = [];
-      
+
       for (int i = 0; i < files.length; i++) {
-        final ref = _storage.ref().child('commande_photos/$commandeId/photo_$i.jpg');
+        final ref =
+            _storage.ref().child('commande_photos/$commandeId/photo_$i.jpg');
         await ref.putFile(files[i]);
         final url = await ref.getDownloadURL();
         urls.add(url);
       }
-      
+
       return urls;
     } catch (e) {
       throw Exception('Erreur lors de l\'upload des photos: $e');
@@ -114,5 +122,4 @@ class FirebaseService {
       throw Exception('Erreur lors de la suppression de la photo: $e');
     }
   }
-
 }

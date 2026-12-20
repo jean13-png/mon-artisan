@@ -53,7 +53,11 @@ class _SplashScreenState extends State<SplashScreen> {
       debugPrint('[SPLASH] Authentifié, redirection vers le compte');
       
       if (user.hasRole('admin')) {
-        context.go(AppRouter.adminDashboard);
+        context.go(
+          authProvider.isAdminMfaVerified
+              ? AppRouter.adminDashboard
+              : AppRouter.adminMfa,
+        );
       } else if (user.hasRole('artisan')) {
         context.go(AppRouter.homeArtisan);
       } else {

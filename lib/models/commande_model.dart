@@ -4,6 +4,9 @@ class CommandeModel {
   final String id;
   final String clientId;
   final String artisanId;
+  final String? clientContactNom;
+  final String? clientContactTelephone;
+  final String? clientContactPhotoUrl;
   final String metier;
   final String typeCommande; // 'panne_connue' ou 'diagnostic_requis'
   final String titre; // Titre de la commande
@@ -59,6 +62,9 @@ class CommandeModel {
     required this.id,
     required this.clientId,
     required this.artisanId,
+    this.clientContactNom,
+    this.clientContactTelephone,
+    this.clientContactPhotoUrl,
     required this.metier,
     this.typeCommande = 'panne_connue', // Par défaut
     this.titre = '',
@@ -112,6 +118,9 @@ class CommandeModel {
       id: doc.id,
       clientId: data['clientId'] ?? '',
       artisanId: data['artisanId'] ?? '',
+      clientContactNom: data['clientContactNom'],
+      clientContactTelephone: data['clientContactTelephone'],
+      clientContactPhotoUrl: data['clientContactPhotoUrl'],
       metier: data['metier'] ?? '',
       typeCommande: data['typeCommande'] ?? 'panne_connue',
       titre: data['titre'] ?? '',
@@ -172,6 +181,9 @@ class CommandeModel {
     return {
       'clientId': clientId,
       'artisanId': artisanId,
+      'clientContactNom': clientContactNom,
+      'clientContactTelephone': clientContactTelephone,
+      'clientContactPhotoUrl': clientContactPhotoUrl,
       'metier': metier,
       'typeCommande': typeCommande,
       'titre': titre,
@@ -232,6 +244,9 @@ class CommandeModel {
     String? id,
     String? clientId,
     String? artisanId,
+    String? clientContactNom,
+    String? clientContactTelephone,
+    String? clientContactPhotoUrl,
     String? metier,
     String? typeCommande,
     String? titre,
@@ -282,6 +297,11 @@ class CommandeModel {
       id: id ?? this.id,
       clientId: clientId ?? this.clientId,
       artisanId: artisanId ?? this.artisanId,
+      clientContactNom: clientContactNom ?? this.clientContactNom,
+      clientContactTelephone:
+          clientContactTelephone ?? this.clientContactTelephone,
+      clientContactPhotoUrl:
+          clientContactPhotoUrl ?? this.clientContactPhotoUrl,
       metier: metier ?? this.metier,
       typeCommande: typeCommande ?? this.typeCommande,
       titre: titre ?? this.titre,

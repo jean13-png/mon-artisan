@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/constants/colors.dart';
 import '../../core/constants/text_styles.dart';
 import '../../core/routes/app_router.dart';
@@ -73,27 +74,56 @@ class SettingsScreen extends StatelessWidget {
           // Section Confidentialité
           _buildSectionHeader('Confidentialité et sécurité'),
           _buildSettingsTile(
+            icon: Icons.policy_outlined,
+            title: 'Mentions légales',
+            subtitle: 'Responsable du traitement et autorisation APDP',
+            onTap: () => context.push(
+              '${AppRouter.privacyPolicy}?document=legal',
+            ),
+          ),
+          _buildSettingsTile(
             icon: Icons.privacy_tip_outlined,
             title: 'Politique de confidentialité',
             subtitle: 'Voir notre politique',
-            onTap: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Fonctionnalité bientôt disponible'),
-                ),
-              );
-            },
+            onTap: () => context.push(AppRouter.privacyPolicy),
           ),
           _buildSettingsTile(
             icon: Icons.description_outlined,
             title: 'Conditions d\'utilisation',
             subtitle: 'Lire les conditions',
-            onTap: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Fonctionnalité bientôt disponible'),
-                ),
+            onTap: () => context.push(AppRouter.termsOfUse),
+          ),
+          _buildSettingsTile(
+            icon: Icons.cookie_outlined,
+            title: 'Politique relative aux cookies',
+            subtitle: 'Cookies et traces de connexion',
+            onTap: () => context.push(AppRouter.cookiePolicy),
+          ),
+          _buildSettingsTile(
+            icon: Icons.manage_accounts_outlined,
+            title: 'Confidentialité et données personnelles',
+            subtitle: 'Accès, export et exercice de vos droits',
+            onTap: () => context.push(AppRouter.privacyData),
+          ),
+          _buildSettingsTile(
+            icon: Icons.mail_outline,
+            title: 'Contacter le responsable des données',
+            subtitle: 'ydossou22@gmail.com',
+            onTap: () async {
+              final uri = Uri(
+                scheme: 'mailto',
+                path: 'ydossou22@gmail.com',
+                queryParameters: {
+                  'subject': 'Demande relative à mes données personnelles',
+                },
               );
+              if (!await launchUrl(uri) && context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Impossible d’ouvrir votre application e-mail'),
+                  ),
+                );
+              }
             },
           ),
           

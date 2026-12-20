@@ -43,13 +43,19 @@ class _CommandeDetailScreenState extends State<CommandeDetailScreen> {
 
   Future<void> _loadOtherUserInfo() async {
     try {
-      final otherUserId =
-          _isClient ? widget.commande.artisanId : widget.commande.clientId;
-      final doc = await FirebaseService.firestore
-          .collection('users')
-          .doc(otherUserId)
-          .get();
+      if (!_isClient) {
+        setState(() {
+          _otherUserTelephone = widget.commande.clientContactTelephone;
+          _otherUserNom = widget.commande.clientContactNom;
+          _otherUserPhoto = widget.commande.clientContactPhotoUrl;
+        });
+        return;
+      }
 
+      final doc = await FirebaseService.firestore
+          .collection('artisans')
+          .doc(widget.commande.artisanId)
+          .get();
       if (doc.exists && mounted) {
         final data = doc.data() as Map<String, dynamic>;
         setState(() {
