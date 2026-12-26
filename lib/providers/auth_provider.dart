@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -15,6 +16,7 @@ class AuthProvider extends ChangeNotifier {
   bool _isAdminMfaVerified = false;
   String? _errorMessage;
   Map<String, dynamic>? _userDocumentData;
+  StreamSubscription<DocumentSnapshot>? _userDocumentSubscription;
 
   User? get firebaseUser => _firebaseUser;
   UserModel? get userModel => _userModel;
@@ -23,6 +25,16 @@ class AuthProvider extends ChangeNotifier {
   bool get isAdminMfaVerified => _isAdminMfaVerified;
   String? get errorMessage => _errorMessage;
   bool get isAuthenticated => _firebaseUser != null;
+  String? get retentionStatus =>
+      _userDocumentData?['retentionStatus'] as String?;
+  bool get isRetentionLocked => {
+        'pending_admin_review',
+        'renewal_requested',
+        'recovery_window',
+        'restore_requested',
+        'restoring',
+        'purging',
+      }.contains(retentionStatus);
   bool get isAdminPasswordExpired {
     if (_userModel?.hasRole('admin') != true) return false;
     final passwordUpdatedAt = _userDocumentData?['passwordUpdatedAt'];
@@ -34,7 +46,14 @@ class AuthProvider extends ChangeNotifier {
     _initAuthListener();
   }
 
+  @override
+  void dispose() {
+    _userDocumentSubscription?.cancel();
+    super.dispose();
+  }
+
   Future<void> _recordUserActivity(String userId) async {
+    if (isRetentionLocked) return;
     try {
       await FirebaseService.usersCollection.doc(userId).update({
         'lastActiveAt': FieldValue.serverTimestamp(),
@@ -49,10 +68,23 @@ class AuthProvider extends ChangeNotifier {
 
   void _initAuthListener() {
     FirebaseService.auth.authStateChanges().listen((User? user) async {
+      await _userDocumentSubscription?.cancel();
+      _userDocumentSubscription = null;
       _firebaseUser = user;
       try {
         if (user != null) {
           await _loadUserData(user.uid);
+          _userDocumentSubscription = FirebaseService.usersCollection
+              .doc(user.uid)
+              .snapshots()
+              .listen((snapshot) {
+            if (!snapshot.exists) return;
+            _userDocumentData = snapshot.data() as Map<String, dynamic>?;
+            _userModel = UserModel.fromFirestore(snapshot);
+            notifyListeners();
+          }, onError: (Object error) {
+            debugPrint('Erreur de suivi du profil utilisateur: $error');
+          });
           await _recordUserActivity(user.uid);
           if (_userModel?.hasRole('admin') == true) {
             await refreshAdminMfaStatus();
@@ -243,6 +275,32 @@ class AuthProvider extends ChangeNotifier {
     _userDocumentData = null;
     _isAdminMfaVerified = false;
     notifyListeners();
+  }
+
+  Future<void> requestInactiveAccountReview() async {
+    await FirebaseFunctions.instance
+        .httpsCallable('requestInactiveAccountReview')
+        .call<Map<String, dynamic>>();
+    final uid = _firebaseUser?.uid;
+    if (uid != null) await _loadUserData(uid);
+  }
+
+  Future<void> refreshCurrentUserProfile() async {
+    final uid = _firebaseUser?.uid;
+    if (uid == null) return;
+    await _loadUserData(uid);
+  }
+
+  Future<void> resolveInactiveAccountReview({
+    required String targetUid,
+    required String action,
+  }) async {
+    await FirebaseFunctions.instance
+        .httpsCallable('resolveInactiveAccountReview')
+        .call<Map<String, dynamic>>({
+      'targetUid': targetUid,
+      'action': action,
+    });
   }
 
   Future<void> refreshAdminMfaStatus() async {

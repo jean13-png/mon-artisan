@@ -3,7 +3,11 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     function isAuthenticated() {
-      return request.auth != null;
+      return request.auth != null &&
+             !exists(/databases/$(database)/documents/retention_locks/$(request.auth.uid)) &&
+             (!exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+              !get(/databases/$(database)/documents/users/$(request.auth.uid))
+                .data.keys().hasAny(['retentionStatus']));
     }
 
     function isOwner(userId) {
@@ -48,7 +52,8 @@ service cloud.firestore {
 
     function isSafeOwnerUserUpdate() {
       let changed = request.resource.data.diff(resource.data).affectedKeys();
-      return isOwner(userId) &&
+      return isAuthenticated() &&
+             isOwner(userId) &&
              safeRoleUpgrade() &&
              !changed.hasAny([
                'role', 'isAdmin', 'isBanned', 'bannedAt', 'isAgent',
@@ -85,7 +90,8 @@ service cloud.firestore {
       allow read: if isOwner(userId) || isAdmin();
 
       // Création: l'ID du document doit être l'UID de l'auth
-      allow create: if isOwner(userId) &&
+      allow create: if isAuthenticated() &&
+                       isOwner(userId) &&
                        !request.resource.data.get('roles', []).hasAny(['admin']) &&
                        !request.resource.data.get('roles', []).hasAny(['agent']) &&
                        request.resource.data.get('role', '') != 'admin' &&
@@ -123,7 +129,8 @@ service cloud.firestore {
                        request.resource.data.prestationsRestantes == 10;
 
       function isProfileUpdate() {
-        return isOwner(artisanId) &&
+        return isAuthenticated() &&
+               isOwner(artisanId) &&
                !request.resource.data.diff(resource.data).affectedKeys().hasAny([
                  'prestationsRestantes', 'nombreCommandes', 'commandeEnCours',
                  'nombreAvis', 'noteGlobale', 'lastReviewCommandeId',
@@ -139,7 +146,8 @@ service cloud.firestore {
       function isReservationUpdate() {
         let commandeId = request.resource.data.get('commandeEnCours', null);
         let commandePath = /databases/$(database)/documents/commandes/$(commandeId);
-        return isOwner(artisanId) &&
+        return isAuthenticated() &&
+               isOwner(artisanId) &&
                commandeId is string &&
                resource.data.disponibilite == true &&
                resource.data.get('commandeEnCours', null) == null &&
@@ -277,7 +285,8 @@ service cloud.firestore {
       // Mise à jour: seulement le client, l'artisan concerné ou admin
       function isArtisanAccepting() {
         let artisanPath = /databases/$(database)/documents/artisans/$(resource.data.artisanId);
-        return request.auth.uid == resource.data.artisanId &&
+        return isAuthenticated() &&
+               request.auth.uid == resource.data.artisanId &&
                resource.data.statut == 'en_attente' &&
                request.resource.data.statut == 'acceptee' &&
                request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -290,7 +299,8 @@ service cloud.firestore {
       }
 
       function isArtisanRefusing() {
-        return request.auth.uid == resource.data.artisanId &&
+        return isAuthenticated() &&
+               request.auth.uid == resource.data.artisanId &&
                resource.data.statut == 'en_attente' &&
                request.resource.data.statut == 'refusee' &&
                request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -300,7 +310,8 @@ service cloud.firestore {
 
       function isClientCancelling() {
         let artisanPath = /databases/$(database)/documents/artisans/$(resource.data.artisanId);
-        return request.auth.uid == resource.data.clientId &&
+        return isAuthenticated() &&
+               request.auth.uid == resource.data.clientId &&
                resource.data.statut in ['en_attente', 'acceptee', 'en_cours'] &&
                request.resource.data.statut == 'annulee' &&
                request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -320,7 +331,8 @@ service cloud.firestore {
         let avecAvis = note is number && note >= 1 && note <= 5;
         let sansAvis = resource.data.get('noteArtisan', null) == null &&
                        request.resource.data.get('noteArtisan', null) == null;
-        return request.auth.uid == resource.data.clientId &&
+        return isAuthenticated() &&
+               request.auth.uid == resource.data.clientId &&
                resource.data.statut in [
                  'acceptee', 'en_cours', 'terminee', 'devis_accepte', 'devis_post_diagnostic_accepte'
                ] &&
@@ -344,7 +356,8 @@ service cloud.firestore {
       function isClientRatingValidated() {
         let avisPath = /databases/$(database)/documents/avis/$(commandeId);
         let artisanPath = /databases/$(database)/documents/artisans/$(resource.data.artisanId);
-        return request.auth.uid == resource.data.clientId &&
+        return isAuthenticated() &&
+               request.auth.uid == resource.data.clientId &&
                resource.data.statut == 'validee' &&
                resource.data.get('noteArtisan', null) == null &&
                request.resource.data.statut == 'validee' &&
@@ -529,6 +542,18 @@ service cloud.firestore {
     match /audit_logs/{logId} {
       allow read: if isAdmin();
       allow create, update, delete: if false;
+    }
+
+    match /inactive_account_recovery/{accountId} {
+      allow read, write: if false;
+
+      match /records/{recordId} {
+        allow read, write: if false;
+      }
+    }
+
+    match /retention_locks/{accountId} {
+      allow read, write: if false;
     }
   }
 }

@@ -340,6 +340,7 @@ $services = [
         <a href="#fonctionnement">Comment ça marche</a>
         <a href="#artisans">Espace artisan</a>
         <a href="politique-confidentialite.php">Confidentialité</a>
+        <a href="politique-cookies.php">Cookies et traces</a>
       </div>
       <div class="footer-links">
         <strong>Nous contacter</strong>

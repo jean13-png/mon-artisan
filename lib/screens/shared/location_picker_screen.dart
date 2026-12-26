@@ -32,6 +32,7 @@ class LocationPickerScreen extends StatefulWidget {
 
 class _LocationPickerScreenState extends State<LocationPickerScreen> {
   MapPosition? _positionSelectionnee;
+  bool _positionUnavailable = false;
 
   @override
   Widget build(BuildContext context) {
@@ -99,8 +100,14 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
               initialLatitude: widget.initialLatitude,
               initialLongitude: widget.initialLongitude,
               showCenterButton: true,
+              onPositionUnavailable: () {
+                setState(() => _positionUnavailable = true);
+              },
               onPositionChanged: (pos) {
-                setState(() => _positionSelectionnee = pos);
+                setState(() {
+                  _positionSelectionnee = pos;
+                  _positionUnavailable = false;
+                });
               },
             ),
           ),
@@ -167,7 +174,9 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
               const SizedBox(height: 12),
             ] else ...[
               Text(
-                'Détection de la position en cours...',
+                _positionUnavailable
+                    ? 'Détection impossible. Réessayez avec le bouton GPS ou touchez la carte pour choisir votre position.'
+                    : 'Détection de la position en cours...',
                 style: AppTextStyles.bodyMedium
                     .copyWith(color: AppColors.greyDark),
               ),

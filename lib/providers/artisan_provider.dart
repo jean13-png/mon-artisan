@@ -598,7 +598,7 @@ class ArtisanProvider extends ChangeNotifier {
   }
 
   // Mettre à jour la position GPS actuelle de l'artisan
-  Future<bool> updateLocation() async {
+  Future<bool> updateLocation(Position position) async {
     if (_currentArtisan == null) return false;
 
     _isLoading = true;
@@ -609,8 +609,7 @@ class ArtisanProvider extends ChangeNotifier {
       print(
           '[INFO] Mise à jour de la position pour ${_currentArtisan!.userId}');
 
-      // 1. Obtenir la position actuelle
-      final position = await GeolocationService.getCurrentPosition();
+      // 1. Préparer la nouvelle position
       final geoPoint = GeoPoint(position.latitude, position.longitude);
 
       // 2. Calculer le nouveau geohash

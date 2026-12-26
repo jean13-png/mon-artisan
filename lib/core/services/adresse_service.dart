@@ -23,45 +23,8 @@ class AdresseDetectee {
 }
 
 class AdresseService {
-  /// Détecte la position GPS et retourne une adresse lisible en français.
-  ///
-  /// Gère automatiquement les permissions.
-  /// Lance une [Exception] avec un message clair si la localisation échoue.
-  static Future<AdresseDetectee> detecterPosition() async {
-    // 1. Vérifier si le service est activé
-    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) {
-      throw Exception(
-        'La localisation est désactivée sur votre téléphone.\n'
-        'Activez-la dans Paramètres → Localisation.',
-      );
-    }
-
-    // 2. Vérifier / demander les permissions
-    LocationPermission permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
-      if (permission == LocationPermission.denied) {
-        throw Exception(
-          'Vous avez refusé l\'accès à votre position.\n'
-          'Autorisez l\'application dans les paramètres.',
-        );
-      }
-    }
-    if (permission == LocationPermission.deniedForever) {
-      throw Exception(
-        'L\'accès à la localisation est bloqué.\n'
-        'Allez dans Paramètres → Applications → Mon Artisan → Autorisations.',
-      );
-    }
-
-    // 3. Obtenir la position GPS
-    final position = await Geolocator.getCurrentPosition(
-      desiredAccuracy: LocationAccuracy.medium,
-      timeLimit: const Duration(seconds: 30),
-    );
-
-    // 4. Convertir en adresse lisible
+  /// Convertit une position GPS en adresse lisible en français.
+  static Future<AdresseDetectee> depuisPosition(Position position) async {
     return _positionEnAdresse(position);
   }
 

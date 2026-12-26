@@ -22,7 +22,8 @@ const cloudinaryApiSecret = defineSecret("CLOUDINARY_API_SECRET");
 const cloudinaryCloudName = defineSecret("CLOUDINARY_CLOUD_NAME");
 const fedapayBaseUrl = defineString("FEDAPAY_BASE_URL", {
   default: "https://sandbox-api.fedapay.com/v1",
-});
+  },
+);
 
 const FREE_SERVICES = 10;
 const RECHARGE_AMOUNT = 1000;
@@ -30,6 +31,10 @@ const ADMIN_MFA_ISSUER = "Mon Artisan";
 const REMINDER_INTERVALS_HOURS = [24, 72];
 const RETENTION_WARNING_DAYS = 165;
 const RETENTION_REVIEW_DAYS = 180;
+const ACTIVITY_TRACE_RETENTION_DAYS = 60;
+const INACTIVE_ACCOUNT_RECOVERY_DAYS = 60;
+const INACTIVE_ACCOUNT_RESTORE_DECISION_DAYS = 7;
+const RESTORE_OPERATION_LEASE_MS = 5 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PUBLIC_ARTISAN_SCAN_LIMIT = 300;
 const PUBLIC_ARTISAN_RESULT_LIMIT = 12;
@@ -65,6 +70,33 @@ function normalizePublicSearch(value) {
     .join(" ");
 }
 
+function removeCloudinaryUrls(value) {
+  if (typeof value === "string") {
+    return value.startsWith("https://res.cloudinary.com/") ? null : value;
+  }
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) =>
+        !(typeof item === "string" &&
+          item.startsWith("https://res.cloudinary.com/")),
+      )
+      .map(removeCloudinaryUrls);
+  }
+  if (value && typeof value === "object" &&
+      !(value instanceof Timestamp) &&
+      typeof value.latitude !== "number") {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([, item]) =>
+          !(typeof item === "string" &&
+            item.startsWith("https://res.cloudinary.com/")),
+        )
+        .map(([key, item]) => [key, removeCloudinaryUrls(item)]),
+    );
+  }
+  return value;
+}
+
 function publicArtisanSearchScore(data, query) {
   if (!query) return 1;
   const trade = normalizePublicSearch(data.metier);
@@ -86,6 +118,12 @@ function publicArtisanSearchScore(data, query) {
       query.includes(term) ||
       term.split(" ").some((word) => queryWords.includes(word)),
     );
+    if (adminRefs.size === 0) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Aucun administrateur n’est configuré pour recevoir cette demande.",
+      );
+    }
     if (activatesGroup) {
       normalizedGroup.forEach((term) => expandedTerms.add(term));
     }
@@ -226,6 +264,24 @@ function requireUid(request) {
   return request.auth.uid;
 }
 
+async function requireActiveUid(request) {
+  const uid = requireUid(request);
+  const userSnapshot = await db.collection("users").doc(uid).get();
+  if (!userSnapshot.exists) {
+    throw new HttpsError(
+      "failed-precondition",
+      "Le profil du compte n’est plus actif.",
+    );
+  }
+  if (userSnapshot.data()?.retentionStatus) {
+    throw new HttpsError(
+      "failed-precondition",
+      "L’accès au compte est suspendu pendant sa revue. Consultez la page de réactivation.",
+    );
+  }
+  return uid;
+}
+
 async function callFedaPay(path, method, body) {
   const response = await fetch(`${fedapayBaseUrl.value()}${path}`, {
     method,
@@ -254,7 +310,7 @@ async function callFedaPay(path, method, body) {
 exports.createQuotaRecharge = onCall(
   { secrets: [fedapaySecretKey] },
   async (request) => {
-    const uid = requireUid(request);
+    const uid = await requireActiveUid(request);
     const artisanRef = db.collection("artisans").doc(uid);
     const artisanSnapshot = await artisanRef.get();
 
@@ -372,7 +428,7 @@ exports.createQuotaRecharge = onCall(
 exports.confirmQuotaRecharge = onCall(
   { secrets: [fedapaySecretKey] },
   async (request) => {
-    const uid = requireUid(request);
+    const uid = await requireActiveUid(request);
     const transactionId = String(request.data?.transactionId || "");
     if (!/^[A-Za-z0-9_-]+$/.test(transactionId)) {
       throw new HttpsError("invalid-argument", "Identifiant de transaction invalide.");
@@ -502,8 +558,7 @@ exports.reviewInactiveAccounts = onSchedule(
   },
   async () => {
     const now = new Date();
-    const warningCutoff = new Date(now.getTime() - RETENTION_WARNING_DAYS * DAY_MS);
-    const reviewCutoff = new Date(now.getTime() - RETENTION_REVIEW_DAYS * DAY_MS);
+    const traceCutoff = new Date(now.getTime() - ACTIVITY_TRACE_RETENTION_DAYS * DAY_MS);
     const adminsSnapshot = await db.collection("users")
       .where("roles", "array-contains", "admin")
       .get();
@@ -517,6 +572,7 @@ exports.reviewInactiveAccounts = onSchedule(
     let scanned = 0;
     let warnings = 0;
     let reviews = 0;
+    let purgedTraces = 0;
 
     while (true) {
       let query = db.collection("users").orderBy("__name__").limit(400);
@@ -525,14 +581,80 @@ exports.reviewInactiveAccounts = onSchedule(
       if (snapshot.empty) break;
 
       for (const userDoc of snapshot.docs) {
-        const user = userDoc.data();
-        if (user.isActive === false || user.isBanned === true) continue;
+        let user = userDoc.data();
+        if (user.retentionStatus) continue;
+        let lastActivity = toDate(user.lastActiveAt);
+        let reviewDueAt = toDate(user.activityReviewDueAt);
 
-        const lastActivity = toDate(user.lastActiveAt) || toDate(user.createdAt);
+        if (lastActivity) {
+          const expectedReviewDueAt = new Date(
+            lastActivity.getTime() + RETENTION_REVIEW_DAYS * DAY_MS,
+          );
+          const dueAtNeedsUpdate = !reviewDueAt ||
+            reviewDueAt.getTime() !== expectedReviewDueAt.getTime();
+          const traceExpired = lastActivity <= traceCutoff;
+
+          if (dueAtNeedsUpdate || traceExpired) {
+            const result = await db.runTransaction(async (transaction) => {
+              const latestSnapshot = await transaction.get(userDoc.ref);
+              if (!latestSnapshot.exists) return null;
+              const latestUser = latestSnapshot.data();
+              const latestTimestamp = latestUser.lastActiveAt;
+              const latestActivity = toDate(latestTimestamp);
+              if (!latestActivity ||
+                typeof latestTimestamp.isEqual !== "function" ||
+                !latestTimestamp.isEqual(user.lastActiveAt)) {
+                return null;
+              }
+
+              const dueAt = new Date(
+                latestActivity.getTime() + RETENTION_REVIEW_DAYS * DAY_MS,
+              );
+              const updates = {
+                activityReviewDueAt: Timestamp.fromDate(dueAt),
+              };
+              const purged = latestActivity <= traceCutoff;
+              if (purged) {
+                updates.lastActiveAt = FieldValue.delete();
+                updates.fcmToken = FieldValue.delete();
+              }
+              transaction.update(userDoc.ref, updates);
+              return { lastActivity: latestActivity, reviewDueAt: dueAt, purged };
+            });
+
+            if (!result) continue;
+            lastActivity = result.lastActivity;
+            reviewDueAt = result.reviewDueAt;
+            user = {
+              ...user,
+              activityReviewDueAt: Timestamp.fromDate(reviewDueAt),
+            };
+            if (result.purged) {
+              delete user.lastActiveAt;
+              delete user.fcmToken;
+              purgedTraces += 1;
+            }
+          }
+        } else if (!reviewDueAt) {
+          lastActivity = toDate(user.createdAt);
+          if (lastActivity) {
+            reviewDueAt = new Date(
+              lastActivity.getTime() + RETENTION_REVIEW_DAYS * DAY_MS,
+            );
+            await userDoc.ref.update({
+              activityReviewDueAt: Timestamp.fromDate(reviewDueAt),
+            });
+          }
+        } else {
+          lastActivity = new Date(
+            reviewDueAt.getTime() - RETENTION_REVIEW_DAYS * DAY_MS,
+          );
+        }
+
         if (!lastActivity) continue;
         scanned += 1;
 
-        if (lastActivity <= reviewCutoff) {
+        if (reviewDueAt && now >= reviewDueAt) {
           if (user.retentionStatus === "pending_admin_review") continue;
           if (uniqueAdminRefs.length === 0) {
             console.error("Cannot queue inactive account review: no administrator accounts are configured.");
@@ -549,7 +671,7 @@ exports.reviewInactiveAccounts = onSchedule(
             batch.set(adminNotification, {
               userId: adminRef.id,
               titre: "Compte inactif à examiner",
-              message: `Le compte ${user.email || userDoc.id} a dépassé 180 jours d’inactivité. Aucune donnée n’a été supprimée.`,
+              message: `Le compte ${user.email || userDoc.id} a atteint 180 jours d’inactivité et attend une décision de l’administration.`,
               type: "inactive_account_review",
               data: { userId: userDoc.id },
               isRead: false,
@@ -561,7 +683,11 @@ exports.reviewInactiveAccounts = onSchedule(
           continue;
         }
 
-        if (lastActivity <= warningCutoff) {
+        const warningDueAt = reviewDueAt
+          ? new Date(reviewDueAt.getTime() -
+            (RETENTION_REVIEW_DAYS - RETENTION_WARNING_DAYS) * DAY_MS)
+          : null;
+        if (warningDueAt && now >= warningDueAt) {
           if (user.nonEssentialNotificationsEnabled === false) continue;
           const warningSentAt = toDate(user.retentionWarningAt);
           if (warningSentAt && warningSentAt >= lastActivity) continue;
@@ -604,7 +730,483 @@ exports.reviewInactiveAccounts = onSchedule(
       if (snapshot.size < 400) break;
     }
 
-    console.log(`Inactive account review: ${scanned} checked, ${warnings} warned, ${reviews} queued for admin review.`);
+    console.log(`Inactive account review: ${scanned} checked, ${warnings} warned, ${reviews} queued for admin review, ${purgedTraces} activity traces purged.`);
+  },
+);
+
+exports.requestInactiveAccountReview = onCall(async (request) => {
+  const uid = requireUid(request);
+  const userRef = db.collection("users").doc(uid);
+  const [admins, legacyAdmins] = await Promise.all([
+    db.collection("users").where("roles", "array-contains", "admin").get(),
+    db.collection("users").where("role", "==", "admin").get(),
+  ]);
+  const adminRefs = new Map(
+    [...admins.docs, ...legacyAdmins.docs].map((document) => [
+      document.id,
+      document.ref,
+    ]),
+  );
+  if (adminRefs.size === 0) {
+    throw new HttpsError(
+      "failed-precondition",
+      "Aucun administrateur n’est configuré pour recevoir cette demande.",
+    );
+  }
+  if (adminRefs.size > 450) {
+    throw new HttpsError(
+      "resource-exhausted",
+      "La liste des administrateurs est trop grande pour traiter la demande.",
+    );
+  }
+  const notificationRefs = [...adminRefs.values()].map((adminRef) => ({
+    adminRef,
+    notificationRef: db.collection("notifications").doc(),
+  }));
+  return db.runTransaction(async (transaction) => {
+    const userSnapshot = await transaction.get(userRef);
+    if (!userSnapshot.exists) {
+      throw new HttpsError("not-found", "Compte introuvable.");
+    }
+    const status = userSnapshot.data().retentionStatus;
+    if (status === "renewal_requested" || status === "restore_requested") {
+      return { status };
+    }
+    const nextStatus = status === "pending_admin_review"
+      ? "renewal_requested"
+      : status === "recovery_window"
+        ? "restore_requested"
+        : null;
+    if (!nextStatus) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Aucune demande de réactivation n’est attendue pour ce compte.",
+      );
+    }
+
+    const now = Timestamp.fromDate(new Date());
+    const updates = {
+      retentionStatus: nextStatus,
+      retentionRenewalRequestedAt: now,
+    };
+    if (status === "recovery_window") {
+      const recoveryRef =
+        db.collection("inactive_account_recovery").doc(uid);
+      const recovery = await transaction.get(recoveryRef);
+      const currentExpiry = toDate(recovery.data()?.expiresAt);
+      if (!recovery.exists ||
+          recovery.data().status !== "recovery_window" ||
+          !currentExpiry ||
+          currentExpiry <= now.toDate()) {
+        throw new HttpsError(
+          "deadline-exceeded",
+          "La période de restauration est terminée.",
+        );
+      }
+      const decisionDeadline = new Date(
+        now.toDate().getTime() +
+          INACTIVE_ACCOUNT_RESTORE_DECISION_DAYS * DAY_MS,
+      );
+      updates.retentionRecoveryExpiresAt =
+        Timestamp.fromDate(decisionDeadline);
+      transaction.update(recoveryRef, {
+        expiresAt: Timestamp.fromDate(decisionDeadline),
+        status: "restore_requested",
+      });
+    }
+
+    transaction.update(userRef, updates);
+    for (const { adminRef, notificationRef } of notificationRefs) {
+      transaction.set(notificationRef, {
+        userId: adminRef.id,
+        titre: "Demande de réactivation de compte",
+        message: "Un compte inactif demande à conserver ou restaurer son accès.",
+        type: "inactive_account_reactivation",
+        data: { userId: uid },
+        isRead: false,
+        createdAt: now,
+      });
+    }
+    return { status: nextStatus };
+  });
+});
+
+async function temporarilyPseudonymizeInactiveAccount(uid, adminUid) {
+  const userRef = db.collection("users").doc(uid);
+  const userSnapshot = await userRef.get();
+  if (!userSnapshot.exists ||
+      userSnapshot.data().retentionStatus !== "pending_admin_review") {
+    throw new HttpsError(
+      "failed-precondition",
+      "Le compte n’est pas en attente de décision administrative.",
+    );
+  }
+
+  const now = new Date();
+  const expiresAt = new Date(
+    now.getTime() + INACTIVE_ACCOUNT_RECOVERY_DAYS * DAY_MS,
+  );
+  const aliasId = `anon_${crypto.randomBytes(12).toString("hex")}`;
+  const rootRefs = await getInactiveAccountDocumentRefs(uid);
+  const records = [];
+  for (const ref of rootRefs) {
+    await collectInactiveAccountRecords(ref, records);
+  }
+  if (records.length === 0) {
+    throw new HttpsError("not-found", "Aucune donnée à protéger n’a été trouvée.");
+  }
+
+  const activeSharedCollections = new Set([
+    "commandes",
+    "avis",
+    "audit_logs",
+  ]);
+  const topPaths = new Set(rootRefs.map((ref) => ref.path));
+  for (const record of records) {
+    const collectionName = record.path.split("/")[0];
+    record.activePath = topPaths.has(record.path) &&
+      activeSharedCollections.has(collectionName)
+      ? record.path
+      : null;
+  }
+
+  const recovery = await writeInactiveAccountRecovery(
+    uid,
+    records,
+    expiresAt,
+    aliasId,
+  );
+  const protectedRecords = recovery.records;
+  const protectedAliasId = recovery.aliasId;
+  const protectedExpiresAt = recovery.expiresAt || expiresAt;
+  const mediaAssets = new Map();
+  for (const record of protectedRecords) {
+    collectCloudinaryAssets(record.data, mediaAssets);
+  }
+  for (const asset of mediaAssets.values()) {
+    await deleteCloudinaryAsset(asset);
+  }
+
+  const protectedRootPaths = new Set(
+    protectedRecords
+      .map((record) => record.path)
+      .filter((path) => path.split("/").length === 2),
+  );
+  for (const path of protectedRootPaths) {
+    const ref = db.doc(path);
+    const collectionName = ref.path.split("/")[0];
+    if (ref.path === userRef.path) continue;
+    if (activeSharedCollections.has(collectionName)) {
+      const record = protectedRecords.find((item) => item.path === ref.path);
+      if (record) {
+        await db.recursiveDelete(ref);
+        await ref.set(
+          anonymizeSharedRecord(
+            record.data,
+            uid,
+            protectedAliasId,
+            collectionName,
+          ),
+        );
+      }
+    } else {
+      await db.recursiveDelete(ref);
+    }
+  }
+
+  await db.recursiveDelete(userRef);
+  await userRef.set({
+    roles: userSnapshot.data().roles ||
+      (userSnapshot.data().role ? [userSnapshot.data().role] : []),
+    retentionStatus: "recovery_window",
+    retentionRecoveryExpiresAt: Timestamp.fromDate(protectedExpiresAt),
+    updatedAt: Timestamp.fromDate(now),
+  });
+  await recovery.ref.update({ status: "recovery_window" });
+  await writeAuditLog({
+    action: "inactive_account_temporarily_pseudonymized",
+    userId: null,
+    actorId: adminUid,
+    changedFields: [`recoveryDays:${INACTIVE_ACCOUNT_RECOVERY_DAYS}`],
+  });
+  return {
+    status: "recovery_window",
+    expiresAt: protectedExpiresAt.toISOString(),
+  };
+}
+
+exports.resolveInactiveAccountReview = onCall(
+  {
+    secrets: [cloudinaryApiKey, cloudinaryApiSecret, cloudinaryCloudName],
+  },
+  async (request) => {
+  const { uid: adminUid, userSnapshot: adminSnapshot } =
+    await requireAdmin(request);
+  if (!isAdminMfaVerified(adminSnapshot.data(), request)) {
+    throw new HttpsError(
+      "permission-denied",
+      "Validez votre second facteur administrateur avant cette action.",
+    );
+  }
+
+  const targetUid = request.data?.targetUid;
+  const action = request.data?.action;
+  if (typeof targetUid !== "string" || targetUid.length === 0) {
+    throw new HttpsError("invalid-argument", "Compte cible invalide.");
+  }
+  const targetRef = db.collection("users").doc(targetUid);
+  const targetSnapshot = await targetRef.get();
+  if (!targetSnapshot.exists) {
+    throw new HttpsError("not-found", "Compte cible introuvable.");
+  }
+  const status = targetSnapshot.data().retentionStatus;
+
+  if (action === "pseudonymize") {
+    return temporarilyPseudonymizeInactiveAccount(targetUid, adminUid);
+  }
+  if (action === "restore") {
+    if (status === "recovery_window" ||
+        status === "restore_requested" ||
+        status === "restoring") {
+      await restoreInactiveAccountFromRecovery(targetUid);
+    } else if (status === "renewal_requested" ||
+        status === "pending_admin_review") {
+      await targetRef.update({
+        lastActiveAt: FieldValue.serverTimestamp(),
+        activityReviewDueAt: FieldValue.delete(),
+        retentionStatus: FieldValue.delete(),
+        retentionWarningAt: FieldValue.delete(),
+        retentionReviewAt: FieldValue.delete(),
+        retentionRenewalRequestedAt: FieldValue.delete(),
+      });
+    } else {
+      throw new HttpsError(
+        "failed-precondition",
+        "Le compte ne peut pas être réactivé dans son état actuel.",
+      );
+    }
+    await writeAuditLog({
+      action: "inactive_account_restored",
+      userId: targetUid,
+      actorId: adminUid,
+    });
+    return { status: "restored" };
+  }
+  throw new HttpsError("invalid-argument", "Action de revue inconnue.");
+});
+
+exports.finalizeExpiredInactiveAccountRecoveries = onSchedule(
+  {
+    schedule: "every 60 minutes",
+    timeZone: "Africa/Porto-Novo",
+    maxInstances: 1,
+    timeoutSeconds: 540,
+    memory: "1GiB",
+    secrets: [cloudinaryApiKey, cloudinaryApiSecret, cloudinaryCloudName],
+  },
+  async () => {
+    let cursor = null;
+    while (true) {
+      let query = db.collection("inactive_account_recovery")
+        .where("expiresAt", "<=", Timestamp.fromDate(new Date()))
+        .orderBy("expiresAt")
+        .limit(10);
+      if (cursor) query = query.startAfter(cursor);
+      const expired = await query.get();
+      if (expired.empty) break;
+      for (const recovery of expired.docs) {
+        try {
+          const uid = recovery.id;
+          const claimResult = await db.runTransaction(async (transaction) => {
+            const [currentRecovery, currentUser] = await Promise.all([
+              transaction.get(recovery.ref),
+              transaction.get(db.collection("users").doc(uid)),
+            ]);
+            const recoveryStatus = currentRecovery.data()?.status;
+            const expiresAt = toDate(currentRecovery.data()?.expiresAt);
+            const restoringAt = toDate(currentRecovery.data()?.restoringAt);
+            const restoreLeaseExpired = currentRecovery.data()?.status === "restoring" &&
+              (!restoringAt ||
+                Date.now() - restoringAt.getTime() >= RESTORE_OPERATION_LEASE_MS);
+            if (!currentRecovery.exists ||
+                !expiresAt ||
+                expiresAt > new Date()) {
+              return null;
+            }
+            if (recoveryStatus === "staging" &&
+                (!currentUser.exists ||
+                  currentUser.data()?.retentionStatus !== "recovery_window")) {
+              return "discard_staging";
+            }
+            const canPurgeStatus = [
+              "staging",
+              "recovery_window",
+              "restore_requested",
+              "purging",
+            ].includes(currentRecovery.data()?.status) || restoreLeaseExpired;
+            if (!canPurgeStatus) return null;
+            if (currentRecovery.data().status !== "purging") {
+              transaction.update(recovery.ref, {
+                purgeFromStatus: currentRecovery.data().status,
+                status: "purging",
+              });
+            }
+            if (currentUser.exists) {
+              transaction.update(db.collection("users").doc(uid), {
+                retentionStatus: "purging",
+              });
+            }
+            return "purge";
+          });
+          if (claimResult === "discard_staging") {
+            await db.recursiveDelete(recovery.ref);
+            console.error(
+              `Removed expired staging recovery copy; account data was left untouched ${uid}`,
+            );
+            continue;
+          }
+          if (claimResult !== "purge") continue;
+
+          const records = await recovery.ref.collection("records").get();
+          const currentRecovery = await recovery.ref.get();
+          if (records.size !== recovery.data().recordCount &&
+              currentRecovery.data()?.purgeFromStatus === "staging") {
+            await db.recursiveDelete(recovery.ref);
+            const userRef = db.collection("users").doc(uid);
+            const userSnapshot = await userRef.get();
+            if (userSnapshot.exists &&
+                userSnapshot.data().retentionStatus === "purging") {
+              await userRef.update({
+                retentionStatus: "pending_admin_review",
+                retentionRecoveryExpiresAt: FieldValue.delete(),
+                retentionRenewalRequestedAt: FieldValue.delete(),
+              });
+            }
+            console.error(
+              `Removed incomplete recovery copy; source records remain for admin review ${uid}`,
+            );
+            continue;
+          }
+          const assets = new Map();
+          const rootPaths = new Set();
+          const activeSharedPaths = new Set();
+          for (const record of records.docs) {
+            const data = record.data();
+            collectCloudinaryAssets(data.data, assets);
+            if (data.path.split("/").length >= 2) {
+              rootPaths.add(data.path.split("/").slice(0, 2).join("/"));
+            }
+            if (data.activePath) activeSharedPaths.add(data.activePath);
+          }
+          const stillLinkedRefs = await getInactiveAccountDocumentRefs(uid);
+          for (const ref of stillLinkedRefs) rootPaths.add(ref.path);
+          const assetList = [...assets.values()];
+          for (let index = 0; index < assetList.length; index += 5) {
+            await Promise.all(
+              assetList.slice(index, index + 5).map(deleteCloudinaryAsset),
+            );
+          }
+
+          const lockRef = db.collection("retention_locks").doc(uid);
+          await lockRef.set({
+            expiresAt: Timestamp.fromMillis(Date.now() + 2 * 60 * 60 * 1000),
+          });
+          for (const rootPath of rootPaths) {
+            const rootRef = db.doc(rootPath);
+            if (activeSharedPaths.has(rootPath)) {
+              const rootSnapshot = await rootRef.get();
+              if (rootSnapshot.exists) {
+                await rootRef.update({
+                  retentionDataState: FieldValue.delete(),
+                });
+              }
+            } else {
+              await db.recursiveDelete(rootRef);
+            }
+          }
+          try {
+            await getAuth().deleteUser(uid);
+          } catch (error) {
+            if (error.code !== "auth/user-not-found") throw error;
+          }
+          const [linkedNotifications, linkedAuditByUser, linkedAuditByActor] =
+            await Promise.all([
+              db.collection("notifications")
+                .where("data.userId", "==", uid).get(),
+              db.collection("audit_logs")
+                .where("userId", "==", uid).get(),
+              db.collection("audit_logs")
+                .where("actorId", "==", uid).get(),
+            ]);
+          const linkedRefs = [
+            ...linkedNotifications.docs,
+            ...linkedAuditByUser.docs,
+            ...linkedAuditByActor.docs,
+          ];
+          const aliasId = recovery.data().aliasId;
+          if (typeof aliasId === "string" && aliasId.length > 0) {
+            const [aliasedOrders, aliasedReviews] = await Promise.all([
+              Promise.all(["clientId", "artisanId"].map((field) =>
+                db.collection("commandes").where(field, "==", aliasId).get(),
+              )),
+              Promise.all(["clientId", "artisanId"].map((field) =>
+                db.collection("avis").where(field, "==", aliasId).get(),
+              )),
+            ]);
+            for (const document of [
+              ...aliasedOrders.flatMap((snapshot) => snapshot.docs),
+              ...aliasedReviews.flatMap((snapshot) => snapshot.docs),
+            ]) {
+              if (document.data().retentionDataState === "recovery_window") {
+                await document.ref.update({
+                  retentionDataState: FieldValue.delete(),
+                });
+              }
+            }
+          }
+          for (let offset = 0; offset < linkedRefs.length; offset += 400) {
+            const batch = db.batch();
+            for (const document of linkedRefs.slice(offset, offset + 400)) {
+              batch.delete(document.ref);
+            }
+            await batch.commit();
+          }
+          await db.recursiveDelete(recovery.ref);
+          await writeAuditLog({
+            action: "inactive_account_recovery_expired",
+            userId: null,
+            actorId: null,
+          });
+        } catch (error) {
+          console.error(
+            `Unable to finalize inactive account recovery ${recovery.id}`,
+            error,
+          );
+        }
+      }
+      cursor = expired.docs[expired.docs.length - 1];
+      if (expired.size < 10) break;
+    }
+  },
+);
+
+exports.purgeExpiredRetentionLocks = onSchedule(
+  {
+    schedule: "every 60 minutes",
+    timeZone: "Africa/Porto-Novo",
+    maxInstances: 1,
+  },
+  async () => {
+    while (true) {
+      const expired = await db.collection("retention_locks")
+        .where("expiresAt", "<=", Timestamp.fromDate(new Date()))
+        .limit(400)
+        .get();
+      if (expired.empty) break;
+      const batch = db.batch();
+      for (const lock of expired.docs) batch.delete(lock.ref);
+      await batch.commit();
+    }
   },
 );
 
@@ -624,7 +1226,9 @@ function isAdminMfaVerified(userData, request) {
 async function requireAdmin(request) {
   const uid = requireUid(request);
   const userSnapshot = await db.collection("users").doc(uid).get();
-  if (!userSnapshot.exists || !isAdminSnapshot(userSnapshot)) {
+  if (!userSnapshot.exists ||
+      userSnapshot.data().retentionStatus ||
+      !isAdminSnapshot(userSnapshot)) {
     throw new HttpsError("permission-denied", "Réservé aux administrateurs.");
   }
   return { uid, userSnapshot };
@@ -850,6 +1454,295 @@ async function writeAuditLog({ action, userId, actorId, changedFields = [] }) {
   });
 }
 
+const inactiveAccountQuerySpecs = [
+  ["artisans", "userId", "=="],
+  ["agents", "userId", "=="],
+  ["commandes", "clientId", "=="],
+  ["commandes", "artisanId", "=="],
+  ["chats", "participants", "array-contains"],
+  ["notifications", "userId", "=="],
+  ["notifications", "data.userId", "=="],
+  ["avis", "clientId", "=="],
+  ["avis", "artisanId", "=="],
+  ["quotaRecharges", "userId", "=="],
+  ["quotaRecharges", "artisanId", "=="],
+  ["signalements", "userId", "=="],
+  ["signalements", "reporterId", "=="],
+  ["retraits", "userId", "=="],
+  ["retraits", "agentId", "=="],
+  ["retraits", "artisanId", "=="],
+  ["annulation_feedbacks", "userId", "=="],
+  ["annulation_feedbacks", "clientId", "=="],
+  ["annulation_feedbacks", "artisanId", "=="],
+  ["favoris", "userId", "=="],
+  ["favoris", "clientId", "=="],
+  ["audit_logs", "userId", "=="],
+  ["audit_logs", "actorId", "=="],
+];
+
+async function getInactiveAccountDocumentRefs(uid) {
+  const snapshots = await Promise.all(
+    inactiveAccountQuerySpecs.map(([collection, field, operator]) =>
+      db.collection(collection).where(field, operator, uid).get(),
+    ),
+  );
+  const refs = new Map();
+  const userRef = db.collection("users").doc(uid);
+  const userSnapshot = await userRef.get();
+  if (userSnapshot.exists) refs.set(userRef.path, userRef);
+
+  for (const collection of ["artisans", "agents", "admin_mfa"]) {
+    const ref = db.collection(collection).doc(uid);
+    const snapshot = await ref.get();
+    if (snapshot.exists) refs.set(ref.path, ref);
+  }
+  for (const snapshot of snapshots) {
+    for (const document of snapshot.docs) {
+      refs.set(document.ref.path, document.ref);
+    }
+  }
+  return [...refs.values()];
+}
+
+async function collectInactiveAccountRecords(ref, records) {
+  const snapshot = await ref.get();
+  if (!snapshot.exists) return;
+  records.push({ path: ref.path, data: snapshot.data() });
+  const collections = await ref.listCollections();
+  for (const collection of collections) {
+    const children = await collection.get();
+    for (const child of children.docs) {
+      await collectInactiveAccountRecords(child.ref, records);
+    }
+  }
+}
+
+async function writeInactiveAccountRecovery(uid, records, expiresAt, aliasId) {
+  const recoveryRef = db.collection("inactive_account_recovery").doc(uid);
+  const existing = await recoveryRef.get();
+  if (existing.exists) {
+    if (!["staging", "recovery_window"].includes(existing.data().status)) {
+      throw new HttpsError(
+        "failed-precondition",
+        "L’état de la copie de restauration ne permet pas de continuer.",
+      );
+    }
+    const recordsSnapshot = await recoveryRef.collection("records").get();
+    if (recordsSnapshot.size !== existing.data().recordCount) {
+      if (existing.data().status !== "staging") {
+        throw new HttpsError(
+          "data-loss",
+          "La copie de restauration est incomplète; l’effacement est interrompu.",
+        );
+      }
+      await db.recursiveDelete(recoveryRef);
+      return writeInactiveAccountRecovery(uid, records, expiresAt, aliasId);
+    }
+    return {
+      ref: recoveryRef,
+      aliasId: existing.data().aliasId,
+      expiresAt: toDate(existing.data().expiresAt),
+      records: recordsSnapshot.docs.map((document) => document.data()),
+    };
+  }
+  try {
+    await recoveryRef.set({
+      aliasId,
+      createdAt: Timestamp.fromDate(new Date()),
+      expiresAt: Timestamp.fromDate(expiresAt),
+      recordCount: records.length,
+      status: "staging",
+    });
+    for (let offset = 0; offset < records.length; offset += 400) {
+      const batch = db.batch();
+      for (const record of records.slice(offset, offset + 400)) {
+        const backupRef = recoveryRef.collection("records").doc();
+        batch.set(backupRef, record);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    await db.recursiveDelete(recoveryRef);
+    throw error;
+  }
+  return { ref: recoveryRef, aliasId, expiresAt, records };
+}
+
+async function restoreInactiveAccountFromRecovery(uid) {
+  const userRef = db.collection("users").doc(uid);
+  const recoveryRef = db.collection("inactive_account_recovery").doc(uid);
+  await db.runTransaction(async (transaction) => {
+    const [userSnapshot, recoverySnapshot] = await Promise.all([
+      transaction.get(userRef),
+      transaction.get(recoveryRef),
+    ]);
+    const expiresAt = toDate(recoverySnapshot.data()?.expiresAt);
+    if (!userSnapshot.exists ||
+        !recoverySnapshot.exists ||
+        !["recovery_window", "restore_requested", "restoring"].includes(
+          userSnapshot.data().retentionStatus,
+        ) ||
+        !["recovery_window", "restore_requested", "restoring"].includes(
+          recoverySnapshot.data().status,
+        ) ||
+        !expiresAt ||
+        expiresAt <= new Date()) {
+      throw new HttpsError(
+        "failed-precondition",
+        "La fenêtre de restauration est terminée ou le compte est déjà en cours de purge.",
+      );
+    }
+    const restoringAt = toDate(recoverySnapshot.data().restoringAt);
+    if (recoverySnapshot.data().status === "restoring" &&
+        restoringAt &&
+        Date.now() - restoringAt.getTime() < RESTORE_OPERATION_LEASE_MS) {
+      throw new HttpsError(
+        "already-exists",
+        "Une restauration est déjà en cours.",
+      );
+    }
+    transaction.update(userRef, { retentionStatus: "restoring" });
+    transaction.update(recoveryRef, {
+      status: "restoring",
+      restoringAt: Timestamp.fromDate(new Date()),
+    });
+  });
+
+  const recoveryLockRef = db.collection("retention_locks").doc(uid);
+  await recoveryLockRef.set({
+    expiresAt: Timestamp.fromMillis(Date.now() + 60 * 60 * 1000),
+  });
+  let originalProfile;
+  try {
+    const recordsSnapshot = await recoveryRef.collection("records").get();
+    const records = recordsSnapshot.docs
+      .map((document) => document.data())
+      .sort((left, right) =>
+        left.path.split("/").length - right.path.split("/").length,
+      );
+    originalProfile = records.find((record) => record.path === userRef.path)?.data;
+    if (!originalProfile) {
+      throw new HttpsError(
+        "data-loss",
+        "Le profil d’origine manque dans la copie de restauration.",
+      );
+    }
+
+    await db.recursiveDelete(userRef);
+    for (const record of records) {
+      await db.doc(record.path).set(removeCloudinaryUrls(record.data));
+    }
+    await userRef.update({
+      lastActiveAt: FieldValue.serverTimestamp(),
+      retentionStatus: FieldValue.delete(),
+      retentionWarningAt: FieldValue.delete(),
+      retentionReviewAt: FieldValue.delete(),
+      retentionRecoveryExpiresAt: FieldValue.delete(),
+      retentionRenewalRequestedAt: FieldValue.delete(),
+    });
+    await db.recursiveDelete(recoveryRef);
+    await recoveryLockRef.delete();
+  } catch (error) {
+    const [userSnapshot, recoverySnapshot] = await Promise.all([
+      userRef.get(),
+      recoveryRef.get(),
+    ]);
+    if (recoverySnapshot.exists && !userSnapshot.exists && originalProfile) {
+      await userRef.set({
+        roles: originalProfile.roles ||
+          (originalProfile.role ? [originalProfile.role] : []),
+        retentionStatus: "restore_requested",
+        updatedAt: Timestamp.fromDate(new Date()),
+      });
+    }
+    if (recoverySnapshot.exists && (userSnapshot.exists || originalProfile)) {
+      const retryDeadline = new Date(
+        Date.now() + INACTIVE_ACCOUNT_RESTORE_DECISION_DAYS * DAY_MS,
+      );
+      await Promise.all([
+        userRef.update({
+          retentionStatus: "restore_requested",
+          retentionRecoveryExpiresAt: Timestamp.fromDate(retryDeadline),
+        }),
+        recoveryRef.update({
+          status: "restore_requested",
+          expiresAt: Timestamp.fromDate(retryDeadline),
+          restoringAt: FieldValue.delete(),
+        }),
+      ]);
+    }
+    throw error;
+  }
+}
+
+function anonymizeSharedRecord(data, uid, aliasId, collectionName) {
+  const replaceAccountId = (value) => {
+    if (typeof value === "string") return value === uid ? aliasId : value;
+    if (Array.isArray(value)) {
+      return value.map(replaceAccountId);
+    }
+    if (value && typeof value === "object" &&
+        !(value instanceof Timestamp) &&
+        typeof value.latitude !== "number") {
+      return Object.fromEntries(
+        Object.entries(value)
+          .filter(([key]) => !/(email|phone|telephone|nom|prenom|name|photo|avatar|url|address|adresse|position|location|gps|token|message|comment|description|audio|contact|media|password|device|ip|useragent)/i.test(key))
+          .map(([key, value]) => [key, replaceAccountId(value)]),
+      );
+    }
+    return value;
+  };
+
+  if (collectionName === "commandes") {
+    const safeFields = [
+      "metier",
+      "typeCommande",
+      "statut",
+      "dateIntervention",
+      "heureIntervention",
+      "paiementStatut",
+      "createdAt",
+      "acceptedAt",
+      "completedAt",
+      "updatedAt",
+    ];
+    const safeRecord = Object.fromEntries(
+      safeFields
+        .filter((field) => data[field] !== undefined)
+        .map((field) => [field, data[field]]),
+    );
+    for (const field of ["clientId", "artisanId"]) {
+      if (data[field] !== undefined) {
+        safeRecord[field] = data[field] === uid ? aliasId : data[field];
+      }
+    }
+    return { ...safeRecord, retentionDataState: "recovery_window" };
+  }
+
+  if (collectionName === "avis") {
+    const safeRecord = {};
+    for (const field of ["note", "createdAt", "artisanId", "clientId"]) {
+      if (data[field] !== undefined) {
+        safeRecord[field] = data[field] === uid ? aliasId : data[field];
+      }
+    }
+    return { ...safeRecord, retentionDataState: "recovery_window" };
+  }
+
+  if (collectionName === "audit_logs") {
+    const safeRecord = {};
+    for (const field of ["action", "createdAt", "expiresAt"]) {
+      if (data[field] !== undefined) safeRecord[field] = data[field];
+    }
+    return { ...safeRecord, retentionDataState: "recovery_window" };
+  }
+
+  return {
+    ...replaceAccountId(data),
+    retentionDataState: "recovery_window",
+  };
+}
+
 function serializeExportValue(value) {
   if (value instanceof Timestamp) return value.toDate().toISOString();
   if (value instanceof Date) return value.toISOString();
@@ -887,7 +1780,7 @@ function exportDocuments(documents) {
 exports.exportPersonalData = onCall(
   { timeoutSeconds: 300, memory: "1GiB" },
   async (request) => {
-  const uid = requireUid(request);
+  const uid = await requireActiveUid(request);
   const userRef = db.collection("users").doc(uid);
   const userSnapshot = await userRef.get();
   if (!userSnapshot.exists) {
@@ -1017,6 +1910,7 @@ exports.exportPersonalData = onCall(
 exports.auditUserCreation = onDocumentCreated("users/{userId}", async (event) => {
   const snapshot = event.data;
   if (!snapshot) return;
+  if (snapshot.data().retentionStatus === "recovery_window") return;
   await writeAuditLog({
     action: "account_created",
     userId: event.params.userId,
@@ -1058,7 +1952,9 @@ exports.auditSensitiveUserUpdates = onDocumentUpdated(
       action: changedFields.includes("retentionStatus")
         ? "retention_status_changed"
         : "profile_updated",
-      userId: event.params.userId,
+      userId: after.retentionStatus === "recovery_window"
+        ? null
+        : event.params.userId,
       actorId: null,
       changedFields,
     });
@@ -1432,6 +2328,11 @@ exports.deletePersonalAccount = onCall(
 
     const documentRefs = new Map();
     if (userSnapshot.exists) documentRefs.set(userRef.path, userRef);
+    const recoveryRef = db.collection("inactive_account_recovery").doc(uid);
+    const recoverySnapshot = await recoveryRef.get();
+    if (recoverySnapshot.exists) {
+      documentRefs.set(recoveryRef.path, recoveryRef);
+    }
     for (const collection of ["artisans", "agents", "admin_mfa"]) {
       const ref = db.collection(collection).doc(uid);
       const snapshot = await ref.get();
@@ -1454,6 +2355,9 @@ exports.deletePersonalAccount = onCall(
       await Promise.all(assetList.slice(index, index + 5).map(deleteCloudinaryAsset));
     }
 
+    await db.collection("retention_locks").doc(uid).set({
+      expiresAt: Timestamp.fromMillis(Date.now() + 2 * 60 * 60 * 1000),
+    });
     for (const ref of documentRefs.values()) {
       await db.recursiveDelete(ref);
     }
@@ -1463,7 +2367,7 @@ exports.deletePersonalAccount = onCall(
 );
 
 exports.getAgentDashboardStats = onCall(async (request) => {
-  const uid = requireUid(request);
+  const uid = await requireActiveUid(request);
   const agentSnapshot = await db.collection("users").doc(uid).get();
   const agent = agentSnapshot.data() || {};
   const roles = Array.isArray(agent.roles) ? agent.roles : [agent.role];

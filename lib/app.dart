@@ -139,6 +139,7 @@ class _AppRouterState extends State<_AppRouter> {
       theme: appTheme,
       routerConfig: _router,
       builder: (context, child) => WebCookieNotice(
+        onOpenPolicy: () => _router.push(AppRouter.cookiePolicy),
         child: child ?? const SizedBox.shrink(),
       ),
     );

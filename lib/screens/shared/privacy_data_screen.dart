@@ -1,12 +1,14 @@
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_auth/firebase_auth.dart' hide AuthProvider;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/constants/colors.dart';
 import '../../core/constants/text_styles.dart';
 import '../../core/utils/data_export.dart';
@@ -82,6 +84,52 @@ class _PrivacyDataScreenState extends State<PrivacyDataScreen> {
       }
     } finally {
       if (mounted) setState(() => _isUpdatingPreferences = false);
+    }
+  }
+
+  Future<void> _openLocationSettings() async {
+    try {
+      final opened = await Geolocator.openAppSettings();
+      if (!opened && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Impossible d’ouvrir les réglages de localisation.'),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Ouverture des réglages impossible : $error')),
+        );
+      }
+    }
+  }
+
+  Future<void> _contactDataResponsible() async {
+    try {
+      final opened = await launchUrl(
+        Uri(
+          scheme: 'mailto',
+          path: 'ydossou22@gmail.com',
+          queryParameters: {
+            'subject': 'Demande relative à mes données personnelles',
+          },
+        ),
+      );
+      if (!opened && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Impossible d’ouvrir votre application e-mail.'),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Ouverture de l’e-mail impossible : $error')),
+        );
+      }
     }
   }
 
@@ -221,7 +269,7 @@ class _PrivacyDataScreenState extends State<PrivacyDataScreen> {
       ),
       body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
         stream: FirebaseService.firestore
-            .collection<Map<String, dynamic>>('users')
+            .collection('users')
             .doc(user.id)
             .snapshots(),
         builder: (context, snapshot) {
@@ -251,27 +299,36 @@ class _PrivacyDataScreenState extends State<PrivacyDataScreen> {
                   ),
                 ),
               ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
+                child: Text(
+                  'Opposition et préférences',
+                  style: AppTextStyles.h3,
+                ),
+              ),
               Card(
                 child: Column(
                   children: [
-                    SwitchListTile(
-                      title: const Text('Localisation en arrière-plan'),
-                      subtitle: const Text(
-                        'Autoriser une localisation en arrière-plan si cette fonction est activée.',
+                    ListTile(
+                      leading: const Icon(Icons.location_on_outlined),
+                      title: const Text('Utilisation de la localisation'),
+                      subtitle: Text(
+                        kIsWeb
+                            ? 'La position est demandée uniquement lors d’une action. Aucun suivi en arrière-plan n’est effectué. Gérez l’autorisation depuis les réglages du navigateur.'
+                            : 'La position est demandée uniquement lors d’une action. Aucun suivi en arrière-plan n’est effectué. Vous pouvez retirer l’autorisation dans les réglages de l’application.',
                       ),
-                      value: data['backgroundLocationEnabled'] == true,
-                      onChanged: _isUpdatingPreferences
+                      trailing: kIsWeb
                           ? null
-                          : (value) => _updatePreference(
-                                'backgroundLocationEnabled',
-                                value,
-                              ),
+                          : TextButton(
+                              onPressed: _openLocationSettings,
+                              child: const Text('Réglages'),
+                            ),
                     ),
                     const Divider(height: 1),
                     SwitchListTile(
                       title: const Text('Notifications non essentielles'),
                       subtitle: const Text(
-                        'Recevoir les rappels et informations non indispensables.',
+                        'Désactivez ce réglage pour vous opposer aux rappels et informations non indispensables.',
                       ),
                       value: data['nonEssentialNotificationsEnabled'] != false,
                       onChanged: _isUpdatingPreferences
@@ -320,6 +377,15 @@ class _PrivacyDataScreenState extends State<PrivacyDataScreen> {
                         )
                       : null,
                   onTap: _isDeletingAccount ? null : _deleteAccount,
+                ),
+              ),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.mail_outline),
+                  title: const Text('Demander l’exercice de mes droits'),
+                  subtitle: const Text('Contacter le responsable des données'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _contactDataResponsible,
                 ),
               ),
             ],

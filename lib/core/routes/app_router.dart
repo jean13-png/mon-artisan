@@ -39,6 +39,7 @@ import '../../screens/shared/change_password_screen.dart';
 import '../../screens/shared/location_picker_screen.dart';
 import '../../screens/shared/legal_info_screen.dart';
 import '../../screens/shared/privacy_data_screen.dart';
+import '../../screens/shared/inactive_account_screen.dart';
 import '../../models/artisan_model.dart';
 import '../../models/commande_model.dart';
 
@@ -94,6 +95,7 @@ class AppRouter {
   static const String privacyData = '/confidentialite-donnees';
   static const String expiredPassword = '/admin/password-expire';
   static const String adminMfa = '/admin/verification';
+  static const String inactiveAccount = '/account-review';
 
   // ── Ensembles de routes par niveau d'accès ────────────────────────────────
   static const _publicRoutes = {
@@ -350,41 +352,44 @@ class AppRouter {
           ),
           GoRoute(
             path: privacyPolicy,
-              builder: (context, state) => LegalInfoScreen(
-                document: state.uri.queryParameters['document'],
+            builder: (context, state) => LegalInfoScreen(
+              document: state.uri.queryParameters['document'] ?? 'privacy',
             ),
           ),
           GoRoute(
             path: termsOfUse,
             builder: (context, state) => const LegalInfoScreen(
-                document: 'terms',
-              ),
+              document: 'terms',
             ),
-            GoRoute(
-              path: cookiePolicy,
-              builder: (context, state) => const LegalInfoScreen(
-                document: 'cookies',
-              ),
+          ),
+          GoRoute(
+            path: cookiePolicy,
+            builder: (context, state) => const LegalInfoScreen(
+              document: 'cookies',
             ),
-            GoRoute(
-              path: legalNotice,
-              builder: (context, state) => const LegalInfoScreen(
-                document: 'legal',
-              ),
+          ),
+          GoRoute(
+            path: legalNotice,
+            builder: (context, state) => const LegalInfoScreen(
+              document: 'legal',
             ),
-            GoRoute(
-              path: privacyData,
-              builder: (context, state) => const PrivacyDataScreen(),
-            ),
-            GoRoute(
-              path: adminMfa,
-              builder: (context, state) => const AdminMfaScreen(),
-            ),
-            GoRoute(
-              path: expiredPassword,
-              builder: (context, state) => const ChangePasswordScreen(
-                isForcedAdminUpdate: true,
-              ),
+          ),
+          GoRoute(
+            path: privacyData,
+            builder: (context, state) => const PrivacyDataScreen(),
+          ),
+          GoRoute(
+            path: adminMfa,
+            builder: (context, state) => const AdminMfaScreen(),
+          ),
+          GoRoute(
+            path: inactiveAccount,
+            builder: (context, state) => const InactiveAccountScreen(),
+          ),
+          GoRoute(
+            path: expiredPassword,
+            builder: (context, state) => const ChangePasswordScreen(
+              isForcedAdminUpdate: true,
             ),
           ),
         ],
@@ -393,6 +398,15 @@ class AppRouter {
   // ── Auth guard ────────────────────────────────────────────────────────────
   static String? _guard(AuthProvider auth, String location) {
     final path = Uri.parse(location).path;
+
+    if (path == inactiveAccount) {
+      if (!auth.isAuthenticated) return login;
+      if (auth.userModel == null) return splash;
+      return auth.isRetentionLocked ? null : _defaultRouteForUser(auth.userModel!);
+    }
+    if (auth.isAuthenticated && auth.isRetentionLocked) {
+      return inactiveAccount;
+    }
 
     if (path == adminMfa && !auth.isAuthenticated) return login;
 

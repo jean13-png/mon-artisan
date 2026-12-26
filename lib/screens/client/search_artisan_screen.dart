@@ -68,10 +68,9 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
   Future<void> _loadUserPosition() async {
     setState(() => _isLoadingPosition = true);
     try {
-      final hasPermission =
-          await GeolocationService.handleLocationPermission(context);
-      if (hasPermission) {
-        final position = await GeolocationService.getCurrentPosition();
+      final position =
+          await GeolocationService.getCurrentPositionWithPrompt(context);
+      if (position != null) {
         if (!mounted) return;
         setState(() {
           _userPosition = position;
@@ -81,7 +80,7 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
         if (!mounted) return;
         final authProvider = Provider.of<AuthProvider>(context, listen: false);
         final user = authProvider.userModel;
-        if (user != null) {
+        if (user != null && _hasUsablePosition(user.position)) {
           setState(() {
             _userPosition = Position(
               latitude: user.position.latitude,
@@ -98,12 +97,11 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
           });
         }
       }
-    } catch (e) {
-      // Ignore
     } finally {
       if (mounted) {
         setState(() => _isLoadingPosition = false);
-        final shouldSearchInitially = widget.metier != null ||
+        final shouldSearchInitially = _hasSearched ||
+            widget.metier != null ||
             widget.categorie != null ||
             widget.query != null ||
             widget.ville != null ||
@@ -113,6 +111,18 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
         }
       }
     }
+  }
+
+  bool _hasUsablePosition(GeoPoint position) {
+    final latitude = position.latitude;
+    final longitude = position.longitude;
+    return latitude.isFinite &&
+        longitude.isFinite &&
+        latitude >= -90 &&
+        latitude <= 90 &&
+        longitude >= -180 &&
+        longitude <= 180 &&
+        (latitude != 0 || longitude != 0);
   }
 
   Future<void> _searchArtisans() async {
@@ -226,6 +236,12 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
                       icon: const Icon(Icons.arrow_forward),
                       tooltip: 'Rechercher',
                     ),
+                    IconButton(
+                      onPressed:
+                          _isLoadingPosition ? null : _loadUserPosition,
+                      icon: const Icon(Icons.my_location),
+                      tooltip: 'Actualiser ma position',
+                    ),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -296,18 +312,10 @@ class _SearchArtisanScreenState extends State<SearchArtisanScreen> {
                                 itemCount: sorted.length,
                                 itemBuilder: (context, index) {
                                   final artisan = sorted[index];
-                                  final authProvider =
-                                      Provider.of<AuthProvider>(context,
-                                          listen: false);
-                                  final user = authProvider.userModel;
-
-                                  // On utilise la position du profil pour le calcul financier et la distance fixe
-                                  // pour être cohérent avec CreateCommandeScreen
-                                  final referencePos = user?.position ??
-                                      (_userPosition != null
-                                          ? GeoPoint(_userPosition!.latitude,
-                                              _userPosition!.longitude)
-                                          : null);
+                                  final referencePos = _userPosition != null
+                                      ? GeoPoint(_userPosition!.latitude,
+                                          _userPosition!.longitude)
+                                      : null;
 
                                   final distance = referencePos != null
                                       ? GeolocationService.calculateDistance(

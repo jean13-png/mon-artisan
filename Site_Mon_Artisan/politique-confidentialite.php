@@ -42,7 +42,7 @@ $contactEmail = 'ydossou22@gmail.com';
 
       <section>
         <h2>Données et finalités</h2>
-        <p>Selon les fonctionnalités utilisées, l’application traite notamment les coordonnées de compte, les métiers, la localisation, les photos, les commandes, les avis et les traces nécessaires au service.</p>
+        <p>Selon les fonctionnalités utilisées, l’application traite notamment les coordonnées de compte, les métiers, la localisation, les photos, les commandes, les avis, les traces nécessaires au service et le jeton technique FCM pour transmettre les notifications push. L’horodatage précis d’activité et ce jeton sont supprimés après 60 jours d’inactivité.</p>
         <p>Sur le site public, les profils artisans disponibles peuvent être présentés avec leur nom, photo de profil, métier et catégorie, ville et quartier, expérience, avis et statut de vérification. Le site ne reçoit ni n’affiche le téléphone, l’e-mail, l’identifiant du compte, la position GPS précise, les documents de vérification ou les données financières de l’artisan.</p>
         <p>Les résultats sont fournis par les profils professionnels enregistrés dans Mon Artisan. Pour contacter un artisan, utilisez l’application.</p>
       </section>
@@ -55,7 +55,7 @@ $contactEmail = 'ydossou22@gmail.com';
 
       <section>
         <h2>Conservation</h2>
-        <p>La durée de référence des données de compte est de six mois après la dernière activité. À l’échéance, le compte est soumis à une revue administrative ; il n’est pas supprimé automatiquement. Les journaux d’audit de l’application sont conservés au maximum 60 jours.</p>
+        <p>Après 180 jours d’inactivité, l’accès au compte est suspendu et une revue administrative est ouverte. Si l’administration choisit la pseudonymisation, les données personnelles actives sont retirées ou remplacées et une copie de restauration protégée est conservée pendant 60 jours. Le titulaire peut demander une restauration pendant cette période; l’administration décide de la réactivation. Une demande déposée avant l’échéance ouvre un délai de traitement administratif de 7 jours. Les médias Cloudinary sont supprimés lors de la pseudonymisation et ne sont pas restaurés. À l’expiration, la copie et le compte Firebase Authentication sont supprimés définitivement. Un verrou technique limité à l’identifiant du compte est conservé au maximum deux heures pour l’expiration des jetons de connexion. Tant que la copie de restauration existe, le traitement est réversible et ne constitue pas une anonymisation irréversible. L’horodatage précis d’activité et le jeton FCM sont supprimés après 60 jours d’inactivité. Une échéance administrative dérivée est conservée pour déclencher la revue à J+180. Les journaux d’audit reçoivent une échéance de 60 jours et leur purge est déclenchée par une action d’administration protégée.</p>
       </section>
 
       <section>
@@ -69,6 +69,7 @@ $contactEmail = 'ydossou22@gmail.com';
   <footer class="site-footer">
     <div class="site-container footer-bottom legal-footer">
       <span>© <?= (int)date('Y') ?> Mon Artisan. Tous droits réservés.</span>
+      <a href="politique-cookies.php">Cookies et traces</a>
       <a href="index.php">Retour à l’accueil</a>
     </div>
   </footer>

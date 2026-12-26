@@ -362,7 +362,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     onChanged: (value) =>
                         setState(() => _acceptedDataTransfer = value ?? false),
                     title: const Text(
-                      'J’accepte expressément la collecte de mes données personnelles, leur hébergement sur les serveurs Cloud de Google LLC et le traitement de mes médias par Cloudinary, conformément à l’autorisation APDP n° 2026-677/AT/APDP/DST/SC.',
+                      'J’accepte expressément la collecte de mes données personnelles et leur transfert pour hébergement sur l’infrastructure Cloud de Google LLC située aux États-Unis, ainsi que le traitement de mes médias par Cloudinary, conformément à l’autorisation APDP n° 2026-677/AT/APDP/DST/SC.',
                       style: TextStyle(fontSize: 13),
                     ),
                   ),

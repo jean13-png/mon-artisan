@@ -7,89 +7,174 @@ import 'dart:math' as math;
 import '../../core/utils/logger.dart';
 
 class GeolocationService {
-
   static Future<bool> requestLocationPermission() async {
     try {
-      final permission = await Geolocator.checkPermission();
-      
-      if (permission == LocationPermission.denied) {
-        final result = await Geolocator.requestPermission();
-        return result == LocationPermission.whileInUse ||
-            result == LocationPermission.always;
-      }
-      
-      if (permission == LocationPermission.deniedForever) {
+      if (!await Geolocator.isLocationServiceEnabled()) {
         await Geolocator.openLocationSettings();
         return false;
       }
-      
-      return true;
+
+      var permission = await Geolocator.checkPermission();
+
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+
+      if (permission == LocationPermission.deniedForever) {
+        await Geolocator.openAppSettings();
+        return false;
+      }
+
+      return permission == LocationPermission.whileInUse ||
+          permission == LocationPermission.always;
     } catch (e) {
+      Logger.log('[ERROR] Erreur lors de la demande de permission: $e');
       throw Exception('Erreur lors de la demande de permission: $e');
     }
   }
 
   /// Vérifie et demande la permission de localisation, en guidant vers les paramètres si nécessaire.
   static Future<bool> handleLocationPermission(BuildContext context) async {
-    bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) {
-      if (context.mounted) {
-        showDialog(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Localisation désactivée'),
-            content: const Text('Le service de localisation est désactivé. Veuillez l\'activer dans vos paramètres.'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Annuler'),
-              ),
-              ElevatedButton(
-                onPressed: () async {
-                  Navigator.pop(context);
-                  await Geolocator.openLocationSettings();
-                },
-                child: const Text('Paramètres'),
-              ),
-            ],
-          ),
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        await _showSettingsPrompt(
+          context,
+          title: 'Localisation désactivée',
+          message:
+              'Activez la localisation dans les paramètres du téléphone. '
+              'À votre retour, appuyez de nouveau sur le bouton.',
+          buttonLabel: 'Paramètres de localisation',
+          openSettings: Geolocator.openLocationSettings,
         );
+        return false;
       }
+
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+
+      if (permission == LocationPermission.whileInUse ||
+          permission == LocationPermission.always) {
+        return true;
+      }
+
+      final permanentlyDenied =
+          permission == LocationPermission.deniedForever;
+      await _showSettingsPrompt(
+        context,
+        title: permanentlyDenied
+            ? 'Autorisation bloquée'
+            : 'Autorisation de localisation refusée',
+        message: permanentlyDenied
+            ? 'Autorisez la localisation pour Mon Artisan dans les paramètres '
+                'de l’application. À votre retour, réessayez.'
+            : 'Mon Artisan a besoin de votre autorisation pour détecter votre '
+                'position. Vous pouvez l’autoriser dans les paramètres, puis réessayer.',
+        buttonLabel: 'Paramètres de l’application',
+        openSettings: Geolocator.openAppSettings,
+      );
+      return false;
+    } catch (error, stackTrace) {
+      Logger.log(
+        '[ERROR] Vérification de la localisation impossible: $error\n$stackTrace',
+      );
+      _showLocationMessage(
+        context,
+        'Impossible de vérifier la localisation. Vérifiez les paramètres de '
+        'votre téléphone, puis réessayez.',
+      );
       return false;
     }
+  }
 
-    LocationPermission permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
+  static Future<void> _showSettingsPrompt(
+    BuildContext context, {
+    required String title,
+    required String message,
+    required String buttonLabel,
+    required Future<bool> Function() openSettings,
+  }) async {
+    if (!context.mounted) return;
+
+    final shouldOpenSettings = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Plus tard'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(buttonLabel),
+          ),
+        ],
+      ),
+    );
+
+    if (shouldOpenSettings != true || !context.mounted) return;
+
+    try {
+      final opened = await openSettings();
+      if (!context.mounted) return;
+      _showLocationMessage(
+        context,
+        opened
+            ? 'Après avoir activé la localisation, revenez ici et réessayez.'
+            : 'Les paramètres n’ont pas pu être ouverts. Vous pouvez les ouvrir '
+                'manuellement depuis votre téléphone.',
+      );
+    } catch (error, stackTrace) {
+      Logger.log(
+        '[ERROR] Impossible d’ouvrir les paramètres de localisation: '
+        '$error\n$stackTrace',
+      );
+      _showLocationMessage(
+        context,
+        'Impossible d’ouvrir les paramètres. Ouvrez-les manuellement, puis '
+        'réessayez.',
+      );
+    }
+  }
+
+  static void _showLocationMessage(BuildContext context, String message) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  /// Détecte une position après avoir guidé l’utilisateur en cas de blocage.
+  static Future<Position?> getCurrentPositionWithPrompt(
+    BuildContext context,
+  ) async {
+    if (!await handleLocationPermission(context) || !context.mounted) {
+      return null;
     }
 
-    if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
-      if (context.mounted) {
-        showDialog(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Permission refusée'),
-            content: const Text('L\'application a besoin d\'accéder à votre position. Veuillez l\'autoriser dans les paramètres de l\'application.'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Annuler'),
-              ),
-              ElevatedButton(
-                onPressed: () async {
-                  Navigator.pop(context);
-                  await Geolocator.openAppSettings();
-                },
-                child: const Text('Paramètres'),
-              ),
-            ],
-          ),
+    try {
+      return await getCurrentPosition();
+    } catch (error, stackTrace) {
+      Logger.log(
+        '[ERROR] Récupération de la position impossible: $error\n$stackTrace',
+      );
+      if (!context.mounted) return null;
+
+      // Re-vérifier l’état : le GPS ou l’autorisation peut avoir été coupé
+      // entre la vérification initiale et la lecture de la position.
+      final locationReady = await handleLocationPermission(context);
+      if (locationReady) {
+        _showLocationMessage(
+          context,
+          'Votre position n’a pas pu être détectée. Vérifiez votre signal GPS '
+          'et réessayez.',
         );
       }
-      return false;
+      return null;
     }
-
-    return true;
   }
 
   /// Obtenir la position actuelle
@@ -101,18 +186,16 @@ class GeolocationService {
         throw Exception('Le service de localisation est désactivé. Activez-le dans les paramètres.');
       }
 
-      // Vérifier les permissions
-      LocationPermission permission = await Geolocator.checkPermission();
-      
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-        if (permission == LocationPermission.denied) {
-          throw Exception('Permission de localisation refusée');
-        }
-      }
-      
-      if (permission == LocationPermission.deniedForever) {
-        throw Exception('Permission de localisation refusée définitivement. Autorisez l\'accès dans les paramètres.');
+      // La demande de permission se fait dans le parcours UI pour pouvoir
+      // expliquer le refus et guider vers les réglages sans prompt en boucle.
+      final permission = await Geolocator.checkPermission();
+      if (permission != LocationPermission.whileInUse &&
+          permission != LocationPermission.always) {
+        throw Exception(
+          permission == LocationPermission.deniedForever
+              ? 'Permission de localisation refusée définitivement.'
+              : 'Permission de localisation refusée.',
+        );
       }
 
       // Obtenir la position

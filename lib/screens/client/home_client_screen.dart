@@ -2,7 +2,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../../core/constants/colors.dart';
 import '../../core/constants/text_styles.dart';
@@ -14,7 +13,6 @@ import '../../core/services/chat_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/commande_provider.dart';
 import '../../widgets/double_tap_to_exit.dart';
-import '../../widgets/location_permission_dialog.dart';
 import '../../widgets/badge_icon.dart';
 import '../shared/conversations_list_screen.dart';
 
@@ -60,7 +58,6 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _checkLocationPermission();
       _loadUnreadCounts();
 
       // Charger les commandes du client
@@ -119,19 +116,6 @@ class _HomeClientScreenState extends State<HomeClientScreen> {
         _unreadNotificationsCount = notifCount;
         _unreadMessagesCount = msgCount;
       });
-    }
-  }
-
-  Future<void> _checkLocationPermission() async {
-    final prefs = await SharedPreferences.getInstance();
-    final asked = prefs.getBool('has_asked_location_permission') ?? false;
-    if (!asked && mounted) {
-      await Future.delayed(const Duration(seconds: 1));
-      if (mounted) {
-        await LocationPermissionDialog.show(context);
-        await prefs.setBool('has_asked_location_permission', true);
-        if (mounted) setState(() {});
-      }
     }
   }
 

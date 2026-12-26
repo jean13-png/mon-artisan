@@ -4,6 +4,7 @@ import '../core/constants/colors.dart';
 import '../core/constants/text_styles.dart';
 import '../core/services/adresse_service.dart';
 import '../core/services/firebase_service.dart';
+import '../core/services/geolocation_service.dart';
 import '../screens/shared/location_picker_screen.dart';
 import '../widgets/map_picker_widget.dart';
 import '../../core/utils/logger.dart';
@@ -11,8 +12,7 @@ import '../../core/utils/logger.dart';
 /// Carte affichée avant une commande pour proposer au client
 /// de mettre à jour sa position.
 ///
-/// - Si la permission est déjà accordée : détecte et affiche l'adresse directement.
-/// - Sinon : demande la permission puis détecte.
+/// - Demande l’autorisation au moment de la détection et guide vers les réglages.
 /// - Affiche l'adresse en langage clair (pas de coordonnées brutes).
 class PositionClientWidget extends StatefulWidget {
   final String userId;
@@ -42,7 +42,19 @@ class _PositionClientWidgetState extends State<PositionClientWidget> {
     });
 
     try {
-      final adresse = await AdresseService.detecterPosition();
+      final position =
+          await GeolocationService.getCurrentPositionWithPrompt(context);
+      if (!mounted) return;
+      if (position == null) {
+        setState(() {
+          _erreur =
+              'Activez la localisation ou réessayez, puis vous pourrez continuer.';
+          _etat = _Etat.erreur;
+        });
+        return;
+      }
+
+      final adresse = await AdresseService.depuisPosition(position);
 
       // Sauvegarder dans Firestore
       await FirebaseService.firestore

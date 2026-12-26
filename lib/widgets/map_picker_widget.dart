@@ -39,6 +39,9 @@ class MapPickerWidget extends StatefulWidget {
   /// Appelé dès que la position change (drag du marqueur ou centrage GPS)
   final void Function(MapPosition position)? onPositionChanged;
 
+  /// Appelé lorsque la détection GPS échoue et qu'aucune position n'est sélectionnée.
+  final VoidCallback? onPositionUnavailable;
+
   /// Afficher le bouton "Centrer sur ma position"
   final bool showCenterButton;
 
@@ -50,6 +53,7 @@ class MapPickerWidget extends StatefulWidget {
     this.initialLatitude,
     this.initialLongitude,
     this.onPositionChanged,
+    this.onPositionUnavailable,
     this.showCenterButton = true,
     this.height,
   });
@@ -69,6 +73,7 @@ class _MapPickerWidgetState extends State<MapPickerWidget> {
   bool _isLoadingPosition = true;
   bool _isLoadingAddress = false;
   String? _erreur;
+  int _addressRequestId = 0;
 
   // Position par défaut : Cotonou, Bénin
   static const ll.LatLng _defaultPosition = ll.LatLng(6.3703, 2.3912);
@@ -91,45 +96,47 @@ class _MapPickerWidgetState extends State<MapPickerWidget> {
       _erreur = null;
     });
 
-    try {
-      final hasPermission = await GeolocationService.handleLocationPermission(context);
-      if (!hasPermission) {
-        if (!mounted) return;
-        setState(() {
-          _isLoadingPosition = false;
-          _markerPosition = _defaultPosition;
-          _erreur = 'Permission ou service refusé';
-          _adresseAffichee = 'Position non disponible';
-        });
-        return;
-      }
+    final pos =
+        await GeolocationService.getCurrentPositionWithPrompt(context);
+    if (!mounted) return;
 
-      final pos = await GeolocationService.getCurrentPosition();
-      if (!mounted) return;
-
-      final latLng = ll.LatLng(pos.latitude, pos.longitude);
-      setState(() {
-        _markerPosition = latLng;
-        _isLoadingPosition = false;
-      });
-
-      // Animer la carte vers la nouvelle position
-      _mapController.move(latLng, 16.0);
-      await _chargerAdresse(latLng);
-    } on Exception catch (e) {
-      if (!mounted) return;
+    if (pos == null) {
       setState(() {
         _isLoadingPosition = false;
-        _markerPosition = _defaultPosition;
-        _erreur = e.toString().replaceAll('Exception: ', '');
-        _adresseAffichee = 'Position non disponible';
+        _erreur =
+            'Activez la localisation puis réessayez, ou choisissez votre position sur la carte.';
+        if (_markerPosition == null) {
+          _adresseAffichee = 'Choisissez votre position sur la carte';
+        }
       });
+      widget.onPositionUnavailable?.call();
+      return;
     }
+
+    final latLng = ll.LatLng(pos.latitude, pos.longitude);
+    setState(() {
+      _markerPosition = latLng;
+      _isLoadingPosition = false;
+      _erreur = null;
+    });
+
+    // Animer la carte vers la nouvelle position après son premier rendu.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _mapController.move(latLng, 16.0);
+    });
+    await _chargerAdresse(latLng);
   }
 
   Future<void> _chargerAdresse(ll.LatLng pos) async {
-    if (_isLoadingAddress) return;
-    setState(() => _isLoadingAddress = true);
+    final requestId = ++_addressRequestId;
+    setState(() {
+      _isLoadingAddress = true;
+      _adresseAffichee = 'Position sélectionnée';
+      _quartier = '';
+      _rue = '';
+      _ville = '';
+    });
+    _notifierPosition(pos, requestId);
 
     try {
       final placemarks = await placemarkFromCoordinates(
@@ -137,7 +144,7 @@ class _MapPickerWidgetState extends State<MapPickerWidget> {
         pos.longitude,
       ).timeout(const Duration(seconds: 8));
 
-      if (!mounted) return;
+      if (!mounted || requestId != _addressRequestId) return;
 
       if (placemarks.isNotEmpty) {
         final p = placemarks.first;
@@ -154,29 +161,46 @@ class _MapPickerWidgetState extends State<MapPickerWidget> {
         if (_ville.isNotEmpty && _ville != _quartier) parts.add(_ville);
         _adresseAffichee = parts.isNotEmpty ? parts.join(', ') : 'Position détectée';
       } else {
+        _quartier = '';
+        _rue = '';
+        _ville = '';
         _adresseAffichee = 'Position détectée (adresse non disponible)';
       }
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || requestId != _addressRequestId) return;
+      _quartier = '';
+      _rue = '';
+      _ville = '';
       _adresseAffichee = 'Position détectée (adresse hors ligne)';
     }
 
-    if (!mounted) return;
+    if (!mounted || requestId != _addressRequestId) return;
     setState(() => _isLoadingAddress = false);
 
-    // Notifier le parent
-    widget.onPositionChanged?.call(MapPosition(
+    _notifierPosition(pos, requestId);
+  }
+
+  void _notifierPosition(ll.LatLng pos, int requestId) {
+    final position = MapPosition(
       latitude: pos.latitude,
       longitude: pos.longitude,
       adresseComplete: _adresseAffichee,
       quartier: _quartier,
       rue: _rue,
       ville: _ville,
-    ));
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && requestId == _addressRequestId) {
+        widget.onPositionChanged?.call(position);
+      }
+    });
   }
 
   void _onMapTap(TapPosition tapPosition, ll.LatLng latLng) {
-    setState(() => _markerPosition = latLng);
+    setState(() {
+      _markerPosition = latLng;
+      _erreur = null;
+    });
     _chargerAdresse(latLng);
   }
 

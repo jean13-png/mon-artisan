@@ -96,7 +96,7 @@ class SettingsScreen extends StatelessWidget {
           _buildSettingsTile(
             icon: Icons.cookie_outlined,
             title: 'Politique relative aux cookies',
-            subtitle: 'Cookies et traces de connexion',
+            subtitle: 'Finalités, stockage et durées de conservation',
             onTap: () => context.push(AppRouter.cookiePolicy),
           ),
           _buildSettingsTile(

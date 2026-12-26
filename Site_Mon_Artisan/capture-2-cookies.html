@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#12345b">
+  <title>Capture 2 — Cookies et traces | Mon Artisan</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --navy: #12345b;
+      --blue: #1a3c6e;
+      --ink: #172333;
+      --muted: #536273;
+      --paper: #f7f6f2;
+      --line: #e2e8ef;
+      --green: #23845b;
+      --amber: #9a5c08;
+      --amber-bg: #fff5df;
+      --white: #fff;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 15px/1.6 "DM Sans", "Segoe UI", Arial, sans-serif;
+    }
+
+    a { color: var(--blue); }
+
+    .topbar {
+      background: var(--navy);
+      color: var(--white);
+      padding: 14px 24px;
+    }
+
+    .topbar-inner, main, footer {
+      width: min(1120px, calc(100% - 40px));
+      margin: 0 auto;
+    }
+
+    .topbar-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .brand { font-size: 17px; font-weight: 700; letter-spacing: .01em; }
+    .brand span { color: #b9d8f6; }
+    .top-label { color: #e0e9f4; font-size: 13px; }
+
+    main { padding: 38px 0 48px; }
+
+    .eyebrow {
+      color: var(--green);
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: .11em;
+      text-transform: uppercase;
+    }
+
+    h1, h2, h3, p { margin-top: 0; }
+    h1 { margin: 8px 0 10px; font-size: clamp(30px, 4vw, 42px); line-height: 1.15; }
+    h2 { margin-bottom: 8px; font-size: 20px; line-height: 1.3; }
+    h3 { margin-bottom: 6px; font-size: 16px; }
+    .lead { max-width: 760px; margin-bottom: 22px; color: var(--muted); font-size: 17px; }
+
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 24px; }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      border: 1px solid #d5e0eb;
+      border-radius: 999px;
+      background: var(--white);
+      color: var(--blue);
+      padding: 6px 11px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .panel, .card {
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--white);
+      box-shadow: 0 8px 24px rgb(18 52 91 / 6%);
+    }
+
+    .banner-panel { padding: 20px; }
+    .panel-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+    .icon {
+      display: grid;
+      width: 38px;
+      height: 38px;
+      place-items: center;
+      border-radius: 12px;
+      background: #eaf1f9;
+      color: var(--blue);
+      font-size: 19px;
+    }
+
+    .notice {
+      border: 1px solid #e6eaf0;
+      border-radius: 14px;
+      padding: 18px 20px 14px;
+      box-shadow: 0 8px 22px rgb(23 35 51 / 8%);
+    }
+
+    .notice h3 { color: var(--blue); font-size: 17px; }
+    .notice p { margin-bottom: 6px; }
+    .notice-actions { display: flex; justify-content: flex-end; }
+    .button {
+      border: 0;
+      border-radius: 9px;
+      background: var(--blue);
+      color: var(--white);
+      padding: 9px 16px;
+      font: inherit;
+      font-weight: 700;
+    }
+    .button.secondary { background: #eaf1f9; color: var(--blue); }
+
+    .caption { margin: 10px 0 0; color: var(--muted); font-size: 12px; }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin-top: 18px;
+    }
+
+    .card { padding: 18px; }
+    .card p:last-child, .card ul:last-child { margin-bottom: 0; }
+    .card p, .card li { color: var(--muted); }
+    .card ul { padding-left: 19px; }
+    .status { color: var(--green); font-size: 12px; font-weight: 800; text-transform: uppercase; }
+    .warning {
+      border-color: #f1d49b;
+      background: var(--amber-bg);
+    }
+    .warning .status { color: var(--amber); }
+    .warning p { color: #68460f; }
+
+    .reference {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      margin-top: 14px;
+      padding: 17px 19px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: #eef4fa;
+    }
+
+    .reference p { margin: 0; color: var(--muted); }
+    .sources { margin-top: 22px; }
+    .sources summary { color: var(--blue); cursor: pointer; font-weight: 700; }
+    .sources ul { margin-bottom: 0; padding-left: 20px; }
+    .sources li { margin: 4px 0; color: var(--muted); font-size: 13px; }
+
+    footer {
+      border-top: 1px solid var(--line);
+      padding: 16px 0 26px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    @media (max-width: 720px) {
+      .topbar-inner { align-items: flex-start; flex-direction: column; gap: 2px; }
+      .grid { grid-template-columns: 1fr; }
+      main { padding-top: 28px; }
+    }
+
+    @media print {
+      body { background: white; }
+      .topbar { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+      .panel, .card { box-shadow: none; break-inside: avoid; }
+      main { padding-top: 20px; }
+      .sources details { display: block; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">Mon <span>Artisan</span></div>
+      <div class="top-label">Fiche de preuve · Capture 2</div>
+    </div>
+  </header>
+
+  <main>
+    <div class="eyebrow">Information technique &amp; vie privée</div>
+    <h1>Cookies et traces de connexion</h1>
+    <p class="lead">Aperçu documentaire reconstitué à partir du code de l’application. Pour la capture à soumettre, ouvrez la page réelle dans l’application : Paramètres → Politique relative aux cookies.</p>
+    <div class="chips" aria-label="Résumé">
+      <span class="chip">● Session Web temporaire</span>
+      <span class="chip">● Accusé de lecture : 60 jours</span>
+      <span class="chip">● Revue d’activité : J+180</span>
+    </div>
+
+    <section class="panel banner-panel" aria-labelledby="banner-heading">
+      <div class="panel-heading">
+        <div class="icon" aria-hidden="true">⌑</div>
+        <div>
+          <div class="status">Bannière Web — texte du code</div>
+          <h2 id="banner-heading">Aperçu de la bannière affichée</h2>
+        </div>
+      </div>
+      <div class="notice">
+        <h3>Cookies et traces techniques</h3>
+        <p>Les traces techniques de connexion servent à la sécurité et à la gestion des comptes. L’horodatage précis de dernière activité et le jeton de notification sont supprimés après 60 jours d’inactivité. Firebase Authentication conserve la session web jusqu’à la fermeture de la session du navigateur. Aucun cookie publicitaire ni outil analytique tiers n’est configuré. Votre choix concernant les technologies facultatives est conservé 60 jours dans le stockage local. Consultez la politique complète pour les finalités et les durées.</p>
+        <div class="notice-actions"><button class="button secondary" type="button">Politique complète</button><button class="button secondary" type="button">Refuser les facultatifs</button><button class="button" type="button">Accepter les facultatifs</button></div>
+      </div>
+      <p class="caption">Reconstitution visuelle statique du widget <code>WebCookieNotice</code>. Dans l’application Web, le choix d’accepter ou refuser les technologies facultatives est conservé pendant 60 jours et peut être modifié depuis la politique.</p>
+    </section>
+
+    <section class="grid" aria-label="Détails des traitements">
+      <article class="card">
+        <div class="status">Session d’authentification</div>
+        <h2>Web : session du navigateur</h2>
+        <p>Firebase Authentication reçoit la configuration <code>Persistence.SESSION</code> sur Web. Le code applicatif ne définit pas de cookie publicitaire, analytique ou durable.</p>
+        <p><strong>Finalité :</strong> maintenir et sécuriser l’authentification pendant la session.</p>
+      </article>
+
+      <article class="card">
+        <div class="status">Stockage local</div>
+        <h2>Choix facultatif limité à 60 jours</h2>
+        <p>Les clés <code>cookie_notice_optional_choice</code> et <code>cookie_notice_choice_at</code> mémorisent le choix concernant les technologies facultatives. Sur le Web, <code>SharedPreferences</code> utilise <code>localStorage</code>.</p>
+        <p><strong>Durée :</strong> le choix expire après 60 jours. Aucune technologie publicitaire ou analytique facultative n’est actuellement configurée ; les traitements essentiels restent actifs.</p>
+      </article>
+
+      <article class="card">
+        <div class="status">Application mobile</div>
+        <h2>Pas de bannière de cookies Web</h2>
+        <p>Le widget ne charge le choix facultatif que si <code>kIsWeb</code> est vrai. La politique de l’application indique que le mobile ne dépose pas de cookies Web et utilise le stockage local nécessaire à son fonctionnement.</p>
+      </article>
+
+      <article class="card warning">
+        <div class="status">Durée de conservation à vérifier</div>
+        <h2>Traces précises purgées après 60 jours</h2>
+        <p>L’horodatage <code>lastActiveAt</code> et le jeton FCM sont supprimés après 60 jours d’inactivité. Une échéance dérivée <code>activityReviewDueAt</code> est conservée pour l’avertissement à J+165 et la revue admin à J+180. Aucun compte n’est supprimé automatiquement à cette étape.</p>
+        <p><strong>À valider :</strong> la qualification de cette échéance dérivée au regard de la limite des traces de connexion.</p>
+      </article>
+
+      <article class="card">
+        <div class="status">Journalisation d’audit</div>
+        <h2>Expiration prévue à 60 jours</h2>
+        <p>Les journaux d’audit reçoivent une date <code>expiresAt</code> à 60 jours. Le dépôt fournit une purge admin avec MFA et aucune purge planifiée n’a été relevée dans le code. Une éventuelle règle TTL configurée dans Firebase Console reste à vérifier.</p>
+      </article>
+
+      <article class="card">
+        <div class="status">Référence institutionnelle</div>
+        <h2>APDP du Bénin</h2>
+        <p><a href="https://www.apdp.bj/" target="_blank" rel="noopener noreferrer">Consulter le site officiel : www.apdp.bj</a></p>
+        <p>Le lien vers le site APDP figure maintenant dans la politique cookies de l’application. Aucun modèle précis n’a été confirmé.</p>
+      </article>
+    </section>
+
+    <details class="sources">
+      <summary>Sources dans le dépôt</summary>
+      <ul>
+        <li><code>lib/widgets/web_cookie_notice.dart</code> — bannière, choix facultatif modifiable et échéance de 60 jours.</li>
+        <li><code>lib/core/services/app_initialization.dart</code> — persistance Firebase Web avec <code>Persistence.SESSION</code>.</li>
+        <li><code>lib/screens/shared/legal_info_screen.dart</code> — politique cookies affichée dans l’application.</li>
+        <li><code>lib/providers/auth_provider.dart</code> et <code>functions/index.js</code> — trace <code>lastActiveAt</code> et revue d’inactivité à J+180.</li>
+        <li><code>functions/index.js</code> — échéance des journaux d’audit et purge manuelle admin/MFA.</li>
+      </ul>
+    </details>
+  </main>
+
+  <footer>
+    Aperçu documentaire seulement — ne pas soumettre comme capture de l’application. Ouvrir dans l’application : Paramètres → Politique relative aux cookies. <a href="../docs/preuve-capture-2-cookies-et-traces.md">Fiche de preuve technique</a>.
+  </footer>
+</body>
+</html>

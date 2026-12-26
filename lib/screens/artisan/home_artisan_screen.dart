@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/services/notification_service.dart';
+import '../../core/services/geolocation_service.dart';
 import '../../core/constants/colors.dart';
 import '../../core/constants/text_styles.dart';
 import '../../core/routes/app_router.dart';
@@ -13,7 +13,6 @@ import '../../providers/artisan_provider.dart';
 import '../../providers/commande_provider.dart';
 import '../../widgets/double_tap_to_exit.dart';
 import '../../widgets/loading_widget.dart';
-import '../../widgets/location_permission_dialog.dart';
 import '../../widgets/badge_icon.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:intl/intl.dart';
@@ -31,6 +30,7 @@ class _HomeArtisanScreenState extends State<HomeArtisanScreen>
   int _unreadNotificationsCount = 0;
   int _unreadMessagesCount = 0;
   bool _autoRefreshActive = true;
+  bool _isUpdatingLocation = false;
 
   @override
   void initState() {
@@ -41,7 +41,6 @@ class _HomeArtisanScreenState extends State<HomeArtisanScreen>
       if (authProvider.userModel != null && authProvider.userModel!.isArtisan) {
         _recordArtisanActivity();
         _loadArtisanData();
-        _checkLocationPermission();
         _loadUnreadCounts();
         _startAutoRefresh();
       }
@@ -110,20 +109,6 @@ class _HomeArtisanScreenState extends State<HomeArtisanScreen>
         });
       }
     } catch (_) {}
-  }
-
-  Future<void> _checkLocationPermission() async {
-    final prefs = await SharedPreferences.getInstance();
-    final hasAsked =
-        prefs.getBool('artisan_has_asked_location_permission') ?? false;
-    if (!hasAsked && mounted) {
-      await Future.delayed(const Duration(seconds: 2));
-      if (mounted) {
-        await LocationPermissionDialog.show(context);
-        await prefs.setBool('artisan_has_asked_location_permission', true);
-        if (mounted) setState(() {});
-      }
-    }
   }
 
   Future<void> _loadArtisanData() async {
@@ -651,26 +636,42 @@ class _HomeArtisanScreenState extends State<HomeArtisanScreen>
             const SizedBox(height: 16),
             SizedBox(
               width: double.infinity,
-              child: artisanProvider.isLoading
+              child: artisanProvider.isLoading || _isUpdatingLocation
                   ? const Center(
                       child: CircularProgressIndicator(strokeWidth: 2))
                   : ElevatedButton.icon(
                       onPressed: () async {
-                        final success = await artisanProvider.updateLocation();
-                        if (success) {
-                          await NotificationService.updateUserToken(
-                              artisan.userId);
-                        }
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(success
-                                  ? 'Position mise à jour avec succès !'
-                                  : 'Erreur lors de la mise à jour de la position.'),
-                              backgroundColor:
-                                  success ? AppColors.success : AppColors.error,
-                            ),
-                          );
+                        setState(() => _isUpdatingLocation = true);
+                        var success = false;
+                        try {
+                          final position =
+                              await GeolocationService.getCurrentPositionWithPrompt(
+                                  context);
+                          if (position == null || !context.mounted) return;
+
+                          success =
+                              await artisanProvider.updateLocation(position);
+                          if (success) {
+                            await NotificationService.updateUserToken(
+                                artisan.userId);
+                          }
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(success
+                                    ? 'Position mise à jour avec succès !'
+                                    : artisanProvider.errorMessage ??
+                                        'Erreur lors de la mise à jour de la position.'),
+                                backgroundColor: success
+                                    ? AppColors.success
+                                    : AppColors.error,
+                              ),
+                            );
+                          }
+                        } finally {
+                          if (mounted) {
+                            setState(() => _isUpdatingLocation = false);
+                          }
                         }
                       },
                       icon: const Icon(Icons.refresh, size: 18),
