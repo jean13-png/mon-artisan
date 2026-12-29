@@ -2159,6 +2159,18 @@
     tasks.push(fetch("icons/icon-512.png").then(function (r) {
       lines.push("Icône 512 : HTTP " + r.status + " (" + (r.headers.get("content-type") || "?") + ")");
     }).catch(function (e) { lines.push("Icône 512 : ERREUR " + e); }));
+    tasks.push(fetch("manifest.webmanifest", { credentials: "omit" }).then(function (r) {
+      lines.push("Manifeste sans cookies : HTTP " + r.status + " (" + (r.headers.get("content-type") || "?") + ")");
+      return r.text();
+    }).then(function (t) {
+      lines.push("  début reçu : " + t.replace(/\s+/g, " ").slice(0, 40));
+    }).catch(function (e) { lines.push("Manifeste sans cookies : ERREUR " + e); }));
+    tasks.push(fetch("sw.js", { credentials: "omit" }).then(function (r) {
+      lines.push("SW sans cookies : HTTP " + r.status + " (" + (r.headers.get("content-type") || "?") + ")");
+    }).catch(function (e) { lines.push("SW sans cookies : ERREUR " + e); }));
+    tasks.push(fetch("./index.html", { credentials: "omit", redirect: "manual" }).then(function (r) {
+      lines.push("Démarrage sans cookies : HTTP " + r.status + (r.type === "opaqueredirect" ? " (redirection)" : ""));
+    }).catch(function (e) { lines.push("Démarrage sans cookies : ERREUR " + e); }));
     if (navigator.getInstalledRelatedApps) tasks.push(navigator.getInstalledRelatedApps().then(function (apps) {
       lines.push("Apps liées installées détectées : " + apps.length);
     }).catch(function () {}));
