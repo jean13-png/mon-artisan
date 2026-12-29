@@ -2120,7 +2120,7 @@
     openDialog(alertDialog("Installer Mon Artisan",
       "<p style=\"margin:0 0 8px\">Touchez le menu <b>⋮</b> en haut à droite de Chrome, puis <b>« Installer l'application »</b>.</p>" +
       "<p style=\"margin:0 0 8px\">Si cette option est grisée, l'application est déjà installée : cherchez l'icône <b>Mon Artisan</b> sur votre écran d'accueil.</p>" +
-      "<p style=\"margin:0\">Pour repartir de zéro : désinstallez <b>Mon Artisan</b> via Paramètres → Applications, puis rouvrez cette page.</p>",
+      "<p style=\"margin:0\">Pour repartir de zéro : dans Paramètres → Applications, désinstallez la <b>version web</b> de Mon Artisan (s’il y a deux entrées, gardez l’APK native), puis rouvrez cette page dans Chrome.</p>",
       '<button type="button" class="d-ok" data-action="close-dialog">Compris</button>', "install_mobile"));
   }
   function openInstallDiagnostic() {
@@ -2159,7 +2159,7 @@
     if (navigator.getInstalledRelatedApps) tasks.push(navigator.getInstalledRelatedApps().then(function (apps) {
       lines.push("Apps liées installées détectées : " + apps.length);
     }).catch(function () {}));
-    lines.push("Astuce : si l’icône Mon Artisan est sur l’écran d’accueil, Chrome considère l’app déjà installée et refuse toute réinstallation. Pour repartir de zéro : Paramètres → Applications → Mon Artisan → Désinstaller.");
+    lines.push("Astuce : Chrome refuse la réinstallation si la version web (WebAPK) est encore enregistrée, même sans icône. Dans Paramètres → Applications, s’il y a DEUX entrées « Mon Artisan », désinstallez celle de la version web (gérée par Chrome) et gardez l’APK native, puis rouvrez cette page dans Chrome.");
     Promise.all(tasks).then(function () {
       var el = document.getElementById("install-diag-txt");
       if (el) el.textContent = lines.join("\n");
@@ -2430,7 +2430,7 @@
       hadController = false;
       location.reload(); // une nouvelle version vient d'être publiée : l'appliquer immédiatement
     });
-    navigator.serviceWorker.register("sw.js?v=16").catch(function (err) { window.__maSwError = String(err); });
+    navigator.serviceWorker.register("sw.js").catch(function (err) { window.__maSwError = String(err); });
   }
 
   if (document.readyState === "loading") {
