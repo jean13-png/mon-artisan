@@ -1,23 +1,17 @@
 /*
- * Configuration de la PWA Mon Artisan (version test iPhone)
+ * Configuration cliente de la PWA Mon Artisan.
  * ------------------------------------------------------------------
- * Mode actuel : "démo-test" — les données viennent de js/data.js
- * (artisans d'exemple) et les actions des testeurs (commandes,
- * favoris, messages, profil) sont conservées uniquement sur
- * l'appareil, dans le stockage local du navigateur.
+ * Aucune clé secrète ici : seuls les réglages publics côté navigateur.
+ * Les vraies clés (FedaPay secrète, compte de service Firebase…)
+ * vivent uniquement dans le .env du serveur PHP (voir api/config.php).
  *
- * Pour brancher le vrai backend plus tard (même base que l'app
- * Flutter : Firebase Auth + Firestore), renseigner ici la config
- * Firebase Web (créer une "Web app" dans la console Firebase du
- * projet) puis adapter la couche données de js/app.js — les écrans
- * et les parcours testeurs, eux, ne changent pas.
+ * apiBaseUrl : "" = même origine que la PWA (cas InfinityFree :
+ * le dossier pwa/ déployé dans htdocs embarque api/*.php).
+ * Si api/artisans.php ne répond pas (aperçu local), la PWA retombe
+ * automatiquement sur les données de démonstration intégrées.
  */
 window.MONARTISAN_CONFIG = {
-  version: "pwa-test-1.0.0",
-  mode: "demo-test",
+  version: "pwa-prod-1.0.0",
   apiBaseUrl: "",
-  firebase: null,
-  // Code de démonstration accepté par l'écran de connexion de test
-  // (aucun SMS réel n'est envoyé dans la version test).
   demoOtpCode: "1234"
 };

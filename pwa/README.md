@@ -93,3 +93,21 @@ le propose.
   le vrai paiement FedaPay reste celui de l'app mobile.
 - Les messages avec les artisans sont simulés (réponses automatiques de test)
   pour permettre de tester le parcours complet.
+
+## Mise à jour production — PHP + Firestore réel (InfinityFree)
+
+Le backend PHP de `pwa/api/` est maintenant fourni : il lit les secrets
+dans un `.env` serveur, interroge la **vraie base Firestore** de l'app
+Flutter (collection `artisans` pour le catalogue public filtré côté
+serveur, collection `commandes` pour les demandes web) et gère FedaPay
+(creation de transaction, génération du lien, vérification serveur,
+callback et webhook signé) avec bascule sandbox/live par variable.
+
+La PWA appelle `api/artisans.php` au démarrage : si l'API répond, les
+artisans affichés sont les vrais artisans validés de Firestore et les
+commandes sont enregistrées dans la base réelle ; sinon (aperçu local,
+API non configurée), elle retombe sur les données de démonstration
+intégrées pour ne jamais bloquer un testeur.
+
+Déploiement complet (domaine, DNS, `.env`, compte de service Firebase,
+secrets GitHub, webhook FedaPay) : voir **[DEPLOY_INFINITYFREE.md](DEPLOY_INFINITYFREE.md)**.

@@ -1,0 +1,60 @@
+name: Déployer Mon Artisan sur InfinityFree (FTP)
+
+# Actionne le déploiement du dossier pwa/ (PWA + api PHP) vers InfinityFree.
+# Secrets à créer par le propriétaire du dépôt (Settings -> Secrets -> Actions) :
+#   FTP_HOST           ex. ftpupload.net
+#   FTP_USERNAME       nom d'utilisateur FTP InfinityFree
+#   FTP_PASSWORD       mot de passe FTP (fort, régénéré après tout partage)
+#   FTP_SERVER_DIR     dossier distant : htdocs/ (domaine principal)
+#                      ou mondomaine.com/htdocs/ (domaine personnalisé)
+#   PRODUCTION_ENV     (optionnel) contenu complet du fichier .env serveur ;
+#                      s'il est présent, il est écrit sur le runner puis
+#                      téléversé. Sinon, le .env déjà sur le serveur est conservé.
+# Aucun secret ne doit être commité dans le dépôt.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pwa/**"
+      - ".github/workflows/deploy-infinityfree.yml"
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Vérifier la syntaxe PHP
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq php-cli php-curl php-mbstring
+          for f in pwa/api/*.php; do php -l "$f"; done
+
+      - name: Vérifier la syntaxe JavaScript
+        run: node --check pwa/js/app.js && node --check pwa/js/config.js && node --check pwa/js/data.js
+
+      - name: Préparer le .env serveur (si le secret est fourni)
+        env:
+          PRODUCTION_ENV: ${{ secrets.PRODUCTION_ENV }}
+        run: |
+          if [ -n "$PRODUCTION_ENV" ]; then
+            printf '%s' "$PRODUCTION_ENV" > pwa/.env
+            echo ".env de production préparé depuis le secret GitHub."
+          else
+            echo "Aucun secret PRODUCTION_ENV : le .env déjà présent sur le serveur est conservé."
+          fi
+
+      - name: Déployer sur InfinityFree par FTP
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.3
+        with:
+          server: ${{ secrets.FTP_HOST }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          local-dir: pwa/
+          server-dir: ${{ secrets.FTP_SERVER_DIR }}
+          exclude: |
+            **/.git*
+            **/.ftp-deploy-sync-state.json
+            **/.env.example

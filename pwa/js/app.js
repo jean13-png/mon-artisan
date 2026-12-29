@@ -18,6 +18,7 @@
   var CATEGORIES = Object.keys(DATA.categories);
   var VILLES = Object.keys(DATA.villes);
   var ARTISANS = DATA.artisans || [];
+  var API_AVAILABLE = false; // true quand api/artisans.php répond (données Firestore réelles)
   var COMMISSION_RATE = 0.10; // comme dans l'app Flutter (10 %)
 
   /* ---------------- État local (sur l'appareil du testeur) ---------------- */
@@ -85,6 +86,10 @@
   function avatarHTML(name) {
     return '<div class="avatar" style="background:' + avatarColor(name) + '">' + esc(initials(name)) + "</div>";
   }
+  function distLabel(a) {
+    return (a.distanceKm !== null && a.distanceKm !== undefined) ? " · à " + a.distanceKm + " km" : "";
+  }
+  function distValue(a) { return (a.distanceKm === null || a.distanceKm === undefined) ? 9999 : a.distanceKm; }
   function starsHTML(note) {
     var full = Math.round(Number(note) || 0), out = "";
     for (var i = 1; i <= 5; i++) out += '<span class="' + (i <= full ? "" : "off") + '">★</span>';
@@ -168,7 +173,7 @@
       '<div class="grow">' +
       '<p class="art-name">' + esc(a.nom) + (a.verifie ? ' <span class="verif" title="Profil vérifié">✔</span>' : "") + "</p>" +
       '<p class="art-job">' + esc(a.metier) + "</p>" +
-      '<p class="art-meta">📍 ' + esc(a.ville) + " · " + esc(a.quartier) + " · à " + a.distanceKm + " km</p>" +
+      '<p class="art-meta">📍 ' + esc(a.ville) + " · " + esc(a.quartier) +  + distLabel(a) + "</p>" +
       '<p class="art-meta">' + starsHTML(a.note) + ' <span class="note">' + a.note + "</span> (" + a.avis + " avis)</p>" +
       "</div>" + favButton(a) + "</div>" +
       '<div style="margin-top:8px">' + (a.dispo ? '<span class="chip ok">● Disponible</span>' : '<span class="chip off">Indisponible</span>') +
@@ -189,7 +194,7 @@
         '<span class="cat-count">' + DATA.categories[c].length + " métiers</span></a>";
     }).join("");
     var proches = ARTISANS.filter(function (a) { return a.dispo; })
-      .sort(function (x, y) { return x.distanceKm - y.distanceKm; }).slice(0, 4)
+      .sort(function (x, y) { return distValue(x) - distValue(y); }).slice(0, 4)
       .map(artisanCard).join("");
     var activeOrder = state.orders.filter(function (o) { return o.statut !== "annulee" && o.statut !== "validee"; })[0];
     var popular = ["Maçon", "Électricien bâtiment", "Plombier", "Coiffeuse / Salon de coiffure femme", "Couturière / Styliste femme", "Mécanicien moto / zemidjan"];
@@ -205,7 +210,7 @@
       '<input type="search" name="q" placeholder="Maçon, coiffeur, mécanicien…" aria-label="Que cherchez-vous ?">' +
       '<button type="submit">Rechercher</button></form></div>' +
 
-      '<div class="test-strip">🧪 <strong>Version test pour iPhone</strong> — les artisans présentés sont des exemples pour vos retours. Aucune commande réelle n’est envoyée.</div>' +
+      '<div class="test-strip">' + (API_AVAILABLE ? "✓ <strong>Données réelles Mon Artisan</strong> — artisans chargés depuis la base Firestore via le serveur." : "🧪 <strong>Version test pour iPhone</strong> — les artisans présentés sont des exemples pour vos retours. Aucune commande réelle n’est envoyée.") + "</div>" +
 
       (activeOrder ? '<div class="section"><div class="section-head"><h2>Commande en cours</h2></div>' +
         orderCard(activeOrder) + "</div>" : "") +
@@ -288,10 +293,10 @@
       if (p.categorie && a.categorie !== p.categorie) return false;
       if (p.ville && a.ville !== p.ville) return false;
       if (p.quartier && normalize(a.quartier).indexOf(normalize(p.quartier)) === -1) return false;
-      if (p.rayon && a.distanceKm > Number(p.rayon)) return false;
+      if (p.rayon && a.distanceKm !== null && a.distanceKm !== undefined && a.distanceKm > Number(p.rayon)) return false;
       if (p.dispo === "1" && !a.dispo) return false;
       return true;
-    }).sort(function (x, y) { return x.distanceKm - y.distanceKm; });
+    }).sort(function (x, y) { return distValue(x) - distValue(y); });
   }
 
   function viewResults(params) {
@@ -334,7 +339,7 @@
       '<div class="card"><div class="row">' + avatarHTML(a.nom) +
       '<div class="grow"><p class="art-name">' + esc(a.nom) + (a.verifie ? ' <span class="chip ok">✔ Vérifié</span>' : "") + "</p>" +
       '<p class="art-job">' + esc(a.metier) + "</p>" +
-      '<p class="art-meta">📍 ' + esc(a.ville) + " · " + esc(a.quartier) + " · à " + a.distanceKm + " km</p>" +
+      '<p class="art-meta">📍 ' + esc(a.ville) + " · " + esc(a.quartier) +  + distLabel(a) + "</p>" +
       "<p>" + starsHTML(a.note) + ' <span class="note">' + a.note + "</span> <span class=\"muted\">(" + a.avis + " avis)</span></p></div>" +
       favButton(a) + "</div>" +
       '<div style="margin-top:10px">' + (a.dispo ? '<span class="chip ok">● Disponible</span>' : '<span class="chip off">Indisponible momentanément</span>') +
@@ -374,6 +379,10 @@
       '<div class="grow"><p class="art-name">' + esc(a.nom) + "</p><p class=\"art-job\">" + esc(a.metier) + "</p>" +
       '<p class="art-meta">📍 ' + esc(a.ville) + " · " + esc(a.quartier) + "</p></div></div></div>" +
 
+      '<div class="field"><label for="of-nom">Votre nom complet <span class="req">*</span></label>' +
+      '<input class="input" id="of-nom" name="clientNom" required value="' + esc(((state.profile.prenom + " " + state.profile.nom) || "").trim()) + '" placeholder="Ex : Awa DOSSOU"></div>' +
+      '<div class="field"><label for="of-tel">Votre téléphone <span class="req">*</span></label>' +
+      '<input class="input" id="of-tel" name="clientTelephone" type="tel" inputmode="tel" required value="' + esc(state.profile.tel || "+229 ") + '" placeholder="+229 97 00 00 00"></div>' +
       '<div class="field"><label>Type d’intervention</label>' +
       '<div class="segmented" id="order-type-seg">' +
       '<button type="button" class="active" data-action="order-type" data-val="panne_connue">Panne connue</button>' +
@@ -400,7 +409,7 @@
       '<div id="montant-resume"></div>' +
       '<div class="field"><label for="of-photos">Photos (3 maximum)</label>' +
       '<input class="input" type="file" id="of-photos" name="photos" accept="image/*" multiple>' +
-      '<div class="photos mt" id="photo-preview"></div><div class="help">Aperçu uniquement dans la version test : les photos restent sur votre appareil.</div></div>' +
+      '<div class="photos mt" id="photo-preview"></div><div class="help">' + (API_AVAILABLE ? "Les photos seront jointes à la demande dans une prochaine étape." : "Aperçu uniquement dans la version test : les photos restent sur votre appareil.") + '</div></div>' +
       '<p class="err" id="order-err" hidden></p>' +
       '<button class="btn btn-red" type="submit">Envoyer ma demande</button>' +
       '<p class="hint center">L’artisan confirmera sa disponibilité (réponse visée sous 24 h).</p>' +
@@ -460,7 +469,7 @@
     var cancelled = o.statut === "annulee" || o.statut === "refusee";
 
     var sim = "";
-    if (!cancelled && o.statut !== "validee") {
+    if (!API_AVAILABLE && !cancelled && o.statut !== "validee") {
       sim = '<div class="sim-box"><strong>🧪 Simulation (version test)</strong>' +
         '<p class="small muted" style="margin:6px 0 10px">Sur un vrai téléphone, ces étapes viennent de l’artisan. Ici, avancez vous-même pour tester tout le parcours :</p><div class="btn-row">' +
         (o.statut === "en_attente" ? '<button type="button" class="btn btn-blue" data-action="sim-status" data-val="acceptee">Artisan accepte</button>' : "") +
@@ -503,6 +512,7 @@
         '<div class="kv"><span class="k">Paiement</span><span class="v">' + esc(PAIEMENT_LABELS[o.paiementStatut] || o.paiementStatut) + "</span></div>" +
         '<p class="hint small">En production, le paiement est bloqué en sécurité (séquestre) puis libéré à l’artisan après votre validation, au plus tard sous 7 jours.</p></div>' : "") +
       sim +
+      (API_AVAILABLE && o.montant ? '<button type="button" class="btn btn-red" data-action="pay-fedapay" data-id="' + o.id + '" style="margin:12px 0">💳 Payer avec FedaPay (paiement bloqué en sécurité)</button>' : "") +
       '<div class="btn-row mt"><a class="btn btn-blue" href="#/chat/' + o.artisanId + '">✉ Message</a>' +
       (a ? '<a class="btn btn-outline" href="tel:' + esc(a.tel.replace(/\s/g, "")) + '">📞 Appeler</a>' : "") + "</div>" +
       rating +
@@ -523,7 +533,7 @@
       '<div class="kv"><span class="k">Statut</span><span class="v">' + statusChip(o.statut) + "</span></div></div>" +
       '<a class="btn btn-blue" href="#/commande/' + o.id + '">Voir ma commande</a>' +
       '<div style="height:10px"></div><a class="btn btn-outline" href="#/chat/' + o.artisanId + '">✉ Écrire à l’artisan</a>' +
-      '<p class="hint center mt">Version test : la demande reste sur cet appareil, aucun artisan réel n’est contacté.</p></div>';
+      '<p class="hint center mt">' + (API_AVAILABLE ? "Votre demande est enregistrée dans la base Mon Artisan." : "Version test : la demande reste sur cet appareil, aucun artisan réel n’est contacté.") + "</p></div>";
   }
 
   function viewFavorites() {
@@ -795,6 +805,22 @@
     $$(".tab").forEach(function (t) { t.classList.toggle("active", t.getAttribute("data-route") === tab); });
     updateBadges();
 
+    if (head0 === "commande" && q.payment) {
+      var payStatus = q.payment, payOid = p[1];
+      if (payStatus === "approved") {
+        state.orders.forEach(function (oo) { if (oo.id === payOid) oo.paiementStatut = "bloque"; });
+        saveState();
+      }
+      var toastKey = "maPayToast:" + payOid + ":" + payStatus;
+      try {
+        if (!sessionStorage.getItem(toastKey)) {
+          sessionStorage.setItem(toastKey, "1");
+          setTimeout(function () {
+            toast(payStatus === "approved" ? "Paiement confirmé ✓ (bloqué en sécurité jusqu’à votre validation)" : "Paiement non terminé (statut : " + payStatus + ")");
+          }, 250);
+        }
+      } catch (e) {}
+    }
     if (head0 === "connexion") {
       var zone = $("#login-zone");
       if (zone) zone.innerHTML = loginFormHTML(loginMode);
@@ -894,6 +920,27 @@
     if (action === "install-close") {
       state.installDismissedAt = Date.now(); saveState();
       var b = $("#install-banner"); if (b) b.hidden = true;
+      return;
+    }
+    if (action === "pay-fedapay") {
+      var payId = el.getAttribute("data-id");
+      var payOrder = null;
+      state.orders.forEach(function (oo) { if (oo.id === payId) payOrder = oo; });
+      if (!payOrder) return;
+      try { localStorage.setItem("monartisanPwa.pendingOrder", payId); } catch (e) {}
+      el.disabled = true; el.textContent = "Connexion à FedaPay…";
+      fetch("api/fedapay-initiate.php", {
+        method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify({
+          montant: payOrder.montant, commandeId: payOrder.id,
+          clientNom: payOrder.clientNom || (((state.profile.prenom + " " + state.profile.nom) || "").trim()),
+          clientTelephone: payOrder.clientTelephone || state.profile.tel || "",
+          clientEmail: state.profile.email || ""
+        })
+      }).then(function (r) { return r.json(); }).then(function (d) {
+        if (d && d.ok && d.paymentUrl) { location.href = d.paymentUrl; }
+        else { toast("Paiement impossible : " + ((d && d.error) || "réseau")); render(); }
+      }).catch(function () { toast("Paiement impossible : serveur injoignable"); render(); });
       return;
     }
     if (action === "fav") {
@@ -1059,6 +1106,41 @@
         return;
       }
       var montant = Number(form.elements["montant"].value) || 0;
+      if (API_AVAILABLE) {
+        var payload = {
+          artisanId: a.id, titre: titre, description: desc,
+          typeCommande: form.elements["typeCommande"].value,
+          ville: form.elements["ville"].value, quartier: form.elements["quartier"].value.trim(),
+          adresse: form.elements["adresse"].value.trim(),
+          dateIntervention: form.elements["date"].value, heureIntervention: form.elements["heure"].value,
+          montant: montant,
+          clientNom: form.elements["clientNom"].value.trim(),
+          clientTelephone: form.elements["clientTelephone"].value.trim()
+        };
+        fetch("api/commandes.php", {
+          method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/json" },
+          body: JSON.stringify(payload)
+        }).then(function (r) { return r.json(); }).then(function (data) {
+          if (!data || !data.ok || !data.order) { throw new Error((data && data.error) || "Création refusée par le serveur"); }
+          var ro = data.order;
+          state.orders.unshift({
+            id: ro.id, artisanId: a.id, titre: ro.titre, description: ro.description,
+            typeCommande: ro.typeCommande, ville: ro.ville, quartier: ro.quartier, adresse: ro.adresse || "",
+            date: payload.dateIntervention, heure: payload.heureIntervention,
+            montant: ro.montant || montant, commission: ro.commission || 0, montantArtisan: ro.montantArtisan || 0,
+            statut: ro.statut || "en_attente", paiementStatut: ro.paiementStatut || "en_attente",
+            photos: [], createdAt: ro.createdAt || nowISO(),
+            clientNom: payload.clientNom, clientTelephone: payload.clientTelephone,
+            noteClient: 0, commentaireClient: ""
+          });
+          saveState();
+          addNotif("▤", "Demande envoyée", "Votre demande « " + titre + " » a été envoyée à " + a.nom + ".", "#/commande/" + ro.id);
+          navigate("#/commande-envoyee/" + ro.id);
+        }).catch(function (e2) {
+          if (err) { err.hidden = false; err.textContent = "Impossible d’enregistrer votre demande dans la base Mon Artisan (" + (e2.message || "réseau") + "). Vérifiez votre connexion puis réessayez."; }
+        });
+        return;
+      }
       var photos = [];
       var pf = form.elements["photos"];
       if (pf && pf.files) Array.prototype.forEach.call(pf.files, function (f) { photos.push(f.name); });
@@ -1153,13 +1235,31 @@
     }
   });
 
+  function loadRemoteArtisans() {
+    if (!window.fetch) return Promise.resolve();
+    var ctrl = ("AbortController" in window) ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 6000) : null;
+    return fetch("api/artisans.php", {
+      headers: { "Accept": "application/json" },
+      signal: ctrl ? ctrl.signal : undefined
+    }).then(function (r) {
+      if (timer) clearTimeout(timer);
+      if (!r.ok) throw new Error("API indisponible");
+      return r.json();
+    }).then(function (data) {
+      if (data && data.ok && Object.prototype.toString.call(data.artisans) === "[object Array]") {
+        ARTISANS = data.artisans;
+        API_AVAILABLE = true;
+      }
+    }).catch(function () { if (timer) clearTimeout(timer); });
+  }
+
   /* ---------------- Démarrage ---------------- */
   loadState();
   viewEl = $("#view");
   if (!location.hash) location.hash = "#/home";
   window.addEventListener("hashchange", render);
-  render();
-  showInstallBanner();
+  loadRemoteArtisans().then(function () { render(); showInstallBanner(); });
 
   if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
     window.addEventListener("load", function () {
