@@ -1,14 +1,9 @@
-/* Mon Artisan — PWA test iPhone (même parcours client que l'app Flutter)
- * ---------------------------------------------------------------------
- * Version "secours" pour les testeurs iPhone : le même parcours que
- * l'application mobile (accueil, recherche, catégories, profil
- * artisan, commande, messages, favoris, notifications), en web
- * installable sur l'écran d'accueil via Safari.
- *
- * Données : js/data.js (catégories/métiers/villes réels de l'app +
- * artisans d'exemple). Les actions du testeur (commandes, favoris,
- * messages, profil, avis) sont conservées sur l'appareil
- * (localStorage). Aucune donnée réelle n'est envoyée sur un serveur.
+/* Mon Artisan — PWA web, reproduction de l'app Flutter (même navigation :
+ * Splash -> rôle -> connexion/inscription -> accueil client, puis écrans
+ * poussés via AppBar bleue. Il n'y a PAS de barre d'onglets dans Flutter.)
+ * Sources : lib/screens/**, lib/core/constants/**, lib/widgets/**
+ * Données : js/data.js (catégories/métiers/villes réels de metiers_data.dart
+ * + villes_benin.dart ; artisans = Firestore via api/ si dispo, sinon exemples).
  */
 (function () {
   "use strict";
@@ -18,1252 +13,2509 @@
   var CATEGORIES = Object.keys(DATA.categories);
   var VILLES = Object.keys(DATA.villes);
   var ARTISANS = DATA.artisans || [];
-  var API_AVAILABLE = false; // true quand api/artisans.php répond (données Firestore réelles)
-  var COMMISSION_RATE = 0.10; // comme dans l'app Flutter (10 %)
+  var API_AVAILABLE = false; // true quand api/artisans.php répond (Firestore réel)
+  var COMMISSION_RATE = 0.10; // AppConstants.commissionRate
 
-  /* ---------------- État local (sur l'appareil du testeur) ---------------- */
-  var STORE_KEY = "monartisanPwa.v1";
+  /* ---------- Images & icônes des catégories (categoryImageUrl / categoryIcon) ---------- */
+  var CAT_IMAGES = {
+    "Construction & Bâtiment": "https://images.unsplash.com/photo-1504307651254-35680f356dfd?w=400&q=80",
+    "Topographie & Géométrie": "https://images.unsplash.com/photo-1581094794329-c8112a89af12?w=400&q=80",
+    "Énergie & Électricité": "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=400&q=80",
+    "Automobile & Mécanique": "https://images.unsplash.com/photo-1530046339160-ce3e530c7d2f?w=400&q=80",
+    "Couture, Textile & Mode": "https://images.unsplash.com/photo-1558618666-fcd25c85cd64?w=400&q=80",
+    "Coiffure & Beauté": "https://images.unsplash.com/photo-1560066984-138daaa0c0e4?w=400&q=80",
+    "Alimentation & Agroalimentaire": "https://images.unsplash.com/photo-1556909114-f6e7ad7d3136?w=400&q=80",
+    "Ameublement & Décoration": "https://images.unsplash.com/photo-1555041469-a586c61ea9db9?w=400&q=80",
+    "Électronique, Informatique & Réparation": "https://images.unsplash.com/photo-1518770660439-4636190af475?w=400&q=80",
+    "Communication Visuelle & Graphisme": "https://images.unsplash.com/photo-1561070791-2526d30994b5?w=400&q=80",
+    "Artisanat d'Art & Culture Béninoise": "https://images.unsplash.com/photo-1578301978693-85fa9c0320b9?w=400&q=80",
+    "Agriculture Artisanale & Élevage": "https://images.unsplash.com/photo-1500937386664-56d1dfef3854?w=400&q=80",
+    "Autres Services Artisanaux": "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=400&q=80"
+  };
+  var CAT_ICONS = { // noms Material Icons (équivalents des Icons.* Flutter)
+    "Construction & Bâtiment": "construction", "Topographie & Géométrie": "map",
+    "Énergie & Électricité": "bolt", "Automobile & Mécanique": "directions_car",
+    "Couture, Textile & Mode": "checkroom", "Coiffure & Beauté": "face",
+    "Alimentation & Agroalimentaire": "restaurant", "Ameublement & Décoration": "chair",
+    "Électronique, Informatique & Réparation": "devices", "Communication Visuelle & Graphisme": "palette",
+    "Artisanat d'Art & Culture Béninoise": "museum", "Agriculture Artisanale & Élevage": "grass",
+    "Autres Services Artisanaux": "handyman"
+  };
+  function catImage(cat) { return CAT_IMAGES[cat] || CAT_IMAGES["Construction & Bâtiment"]; }
+  function catIcon(cat) { return CAT_ICONS[cat] || "work_outline"; }
+
+  /* ---------- État local (appareil du testeur) ---------- */
+  var STORE_KEY = "monartisanPwa.v2";
   var state = {
-    session: false,
-    profile: { prenom: "", nom: "", email: "", tel: "+229 ", ville: "Cotonou" },
-    favorites: [],
+    user: null, // {nom, prenom, email, telephone, role, metier, ville, quartier}
     orders: [],
-    chats: {}, // artisanId -> [{from:"me"|"them"|"sys", text, time}]
-    notifications: [], // {id, icon, titre, texte, lien, lu, date}
-    settings: { notifs: true },
+    chats: {}, // artisanId -> {messages:[{from,text,ts}], unread}
+    notifications: [], // {id, titre, message, lien, read, ts}
+    favorites: [],
+    loc: { ville: "", quartier: "" },
+    cookieChoice: null,
+    cookieChoiceAt: null,
+    users: [],
     installDismissedAt: 0
   };
-
+  function saveState() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {} }
   function loadState() {
     try {
       var raw = localStorage.getItem(STORE_KEY);
-      if (!raw) return;
-      var saved = JSON.parse(raw);
-      if (saved && typeof saved === "object") {
-        state = Object.assign(state, saved);
-        state.profile = Object.assign(state.profile, saved.profile || {});
-        state.settings = Object.assign(state.settings, saved.settings || {});
+      if (raw) {
+        state = Object.assign(state, JSON.parse(raw));
+        state.users = state.users || []; state.orders = state.orders || [];
+        state.chats = state.chats || {}; state.notifications = state.notifications || [];
+        state.favorites = state.favorites || []; state.loc = state.loc || { ville: "", quartier: "" };
+        return;
       }
-    } catch (e) { /* stockage indisponible : on continue en mémoire */ }
-    if (!state.notifications || !state.notifications.length) {
-      state.notifications = [{
-        id: "bienvenue", icon: "👋", titre: "Bienvenue sur Mon Artisan (test iPhone)",
-        texte: "Ceci est la version web de test. Explorez les artisans, envoyez une demande et dites-nous ce qui ne va pas !",
-        lien: "#/home", lu: false, date: new Date().toISOString()
-      }];
+    } catch (e) {}
+    // Migration douce depuis l'ancienne version de la PWA (v1)
+    try {
+      var old = JSON.parse(localStorage.getItem("monartisanPwa.v1") || "null");
+      if (!old) return;
+      if (old.session && old.profile) {
+        state.user = {
+          nom: old.profile.nom || "", prenom: old.profile.prenom || "Testeur",
+          email: old.profile.email || "", telephone: old.profile.tel || "",
+          role: "client", metier: "", ville: old.profile.ville || "", quartier: ""
+        };
+      }
+      state.orders = old.orders || [];
+      state.favorites = old.favorites || [];
+      Object.keys(old.chats || {}).forEach(function (aid) {
+        state.chats[aid] = {
+          unread: 0,
+          messages: (old.chats[aid] || []).map(function (m) {
+            return { from: m.from === "them" ? "artisan" : m.from, text: m.text, ts: m.time };
+          })
+        };
+      });
+      state.notifications = (old.notifications || []).map(function (n) {
+        return { id: n.id, titre: n.titre, message: n.texte, lien: n.lien || "", read: !!n.lu, ts: n.date };
+      });
+      if (old.profile && old.profile.ville) state.loc.ville = old.profile.ville;
       saveState();
-    }
-  }
-  function saveState() {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {}
+    } catch (e) {}
   }
 
-  /* ---------------- Utilitaires ---------------- */
-  function $(sel, root) { return (root || document).querySelector(sel); }
-  function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+  /* ---------- Utilitaires ---------- */
+  function $(s, r) { return (r || document).querySelector(s); }
+  function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
     });
   }
+  var ICON_ALIASES = { verified_outlined: "verified" }; // absent de la police web Google
+  function mi(name, size, color) {
+    name = ICON_ALIASES[name] || name;
+    var st = "";
+    if (size) st += "font-size:" + size + "px;";
+    if (color) st += "color:" + color + ";";
+    return '<span class="mi" aria-hidden="true"' + (st ? ' style="' + st + '"' : "") + ">" + esc(name) + "</span>";
+  }
+  function normalize(s) {
+    return String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+  }
   function fmtFCFA(n) {
     var v = Math.round(Number(n) || 0);
     return v.toLocaleString("fr-FR").replace(/ /g, " ") + " FCFA";
   }
-  function normalize(s) {
-    return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
-  }
-  function initials(name) {
-    return String(name || "?").split(/\s+/).filter(Boolean).slice(0, 2)
-      .map(function (w) { return w[0].toUpperCase(); }).join("") || "?";
-  }
-  var AVATAR_COLORS = ["#1A3C6E", "#C0392B", "#177245", "#7D4C00", "#5B2C6F", "#0E5A6D", "#8A3324", "#2E4057"];
-  function avatarColor(name) {
-    var sum = 0; var s = String(name || "");
-    for (var i = 0; i < s.length; i++) sum += s.charCodeAt(i);
-    return AVATAR_COLORS[sum % AVATAR_COLORS.length];
-  }
-  function avatarHTML(name) {
-    return '<div class="avatar" style="background:' + avatarColor(name) + '">' + esc(initials(name)) + "</div>";
-  }
-  function distLabel(a) {
-    return (a.distanceKm !== null && a.distanceKm !== undefined) ? " · à " + a.distanceKm + " km" : "";
-  }
-  function distValue(a) { return (a.distanceKm === null || a.distanceKm === undefined) ? 9999 : a.distanceKm; }
-  function starsHTML(note) {
-    var full = Math.round(Number(note) || 0), out = "";
-    for (var i = 1; i <= 5; i++) out += '<span class="' + (i <= full ? "" : "off") + '">★</span>';
-    return '<span class="stars" aria-label="Note ' + esc(note) + ' sur 5">' + out + "</span>";
-  }
-  function fmtDate(iso) {
+  function nowISO() { return new Date().toISOString(); }
+  function fmtDateLong(iso) {
     if (!iso) return "—";
-    var d = new Date(iso);
-    if (isNaN(d)) return esc(iso);
+    var d = new Date(iso); if (isNaN(d)) return esc(iso);
     return d.toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
   }
-  function fmtTime(iso) {
-    var d = new Date(iso);
-    if (isNaN(d)) return "";
+  function fmtDateCourt(iso) { // format Flutter '${jour}/${mois}/${année}'
+    if (!iso) return "—";
+    var d = new Date(iso); if (isNaN(d)) return esc(iso);
+    return d.getDate() + "/" + (d.getMonth() + 1) + "/" + d.getFullYear();
+  }
+  function fmtHeure(ts) {
+    var d = new Date(ts); if (isNaN(d)) return "";
     return d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
   }
-  function nowISO() { return new Date().toISOString(); }
+  function fmtRelative(ts) { // conversations/notifications : "à l'instant", "12:30", "Hier"
+    var d = new Date(ts); if (isNaN(d)) return "";
+    var diff = Date.now() - d.getTime();
+    if (diff < 60000) return "à l'instant";
+    var sameDay = d.toDateString() === new Date().toDateString();
+    if (sameDay) return fmtHeure(ts);
+    var yest = new Date(Date.now() - 86400000);
+    if (d.toDateString() === yest.toDateString()) return "Hier";
+    return d.getDate() + "/" + (d.getMonth() + 1);
+  }
   function artisanById(id) {
     for (var i = 0; i < ARTISANS.length; i++) if (ARTISANS[i].id === id) return ARTISANS[i];
     return null;
   }
-  function catIcon(cat) {
-    var c = normalize(cat);
-    if (c.indexOf("construction") > -1) return "🏗️";
-    if (c.indexOf("topographie") > -1) return "🗺️";
-    if (c.indexOf("electric") > -1 || c.indexOf("energie") > -1) return "⚡";
-    if (c.indexOf("automobile") > -1) return "🚗";
-    if (c.indexOf("couture") > -1) return "🧵";
-    if (c.indexOf("coiffure") > -1) return "💇";
-    if (c.indexOf("alimentation") > -1) return "🍞";
-    if (c.indexOf("ameublement") > -1) return "🪑";
-    if (c.indexOf("electronique") > -1) return "🔌";
-    if (c.indexOf("communication") > -1) return "🎨";
-    if (c.indexOf("artisanat d") > -1) return "🎭";
-    if (c.indexOf("agriculture") > -1) return "🌾";
-    return "🛠️";
+  function prenomUser() {
+    if (state.user && state.user.prenom) return state.user.prenom;
+    return "";
   }
-  function toast(msg) {
+  function nomCompletUser() {
+    if (!state.user) return "";
+    return ((state.user.prenom || "") + " " + (state.user.nom || "")).trim();
+  }
+  function toast(msg, isError) {
     var root = $("#toast-root");
     var el = document.createElement("div");
-    el.className = "toast"; el.textContent = msg;
+    el.className = "toast" + (isError ? " error" : "");
+    el.textContent = msg;
     root.appendChild(el);
     setTimeout(function () { el.remove(); }, 3400);
   }
-  function addNotif(icon, titre, texte, lien) {
-    state.notifications.unshift({ id: "n" + Date.now(), icon: icon, titre: titre, texte: texte, lien: lien || "", lu: false, date: nowISO() });
-    saveState(); updateBadges();
+  function addNotif(titre, message, lien, iconName) {
+    state.notifications.unshift({
+      id: "n" + Date.now() + Math.floor(Math.random() * 999),
+      titre: titre, message: message, lien: lien || "", read: false, ts: nowISO(), icon: iconName || "notifications_none"
+    });
+    saveState();
+  }
+  function unreadNotifCount() {
+    return state.notifications.filter(function (n) { return !n.read; }).length;
+  }
+  function unreadMsgCount() {
+    var t = 0;
+    Object.keys(state.chats).forEach(function (k) { t += (state.chats[k].unread || 0); });
+    return t;
   }
 
-  /* Statuts repris de l'app Flutter (_getStatusText) */
-  var STATUS_LABELS = {
-    en_attente: "En attente", acceptee: "Acceptée", diagnostic_demande: "Diagnostic",
-    diagnostic_paye: "Diag. payé", diagnostic_en_cours: "En diagnostic", diagnostic_valide: "Diag. validé",
-    devis_envoye: "Devis reçu", devis_accepte: "Devis accepté", devis_post_diagnostic_envoye: "Devis final",
-    en_cours: "En cours", terminee: "À valider", validee: "Terminée", annulee: "Annulée", refusee: "Refusée"
+  /* ---------- Statuts (mêmes libellés/couleurs que Flutter) ---------- */
+  var STATUS = {
+    en_attente: ["En attente", "#F39C12"], acceptee: ["Acceptée", "#27AE60"],
+    diagnostic_demande: ["Diagnostic", "#1A3C6E"], diagnostic_paye: ["Diag. payé", "#27AE60"],
+    diagnostic_en_cours: ["En diagnostic", "#1A3C6E"], diagnostic_valide: ["Diag. validé", "#27AE60"],
+    devis_envoye: ["Devis reçu", "#F39C12"], devis_accepte: ["Devis accepté", "#27AE60"],
+    devis_post_diagnostic_envoye: ["Devis final", "#F39C12"],
+    en_cours: ["En cours", "#1A3C6E"], terminee: ["À valider", "#F39C12"],
+    validee: ["Terminée", "#27AE60"], annulee: ["Annulée", "#C0392B"], refusee: ["Refusée", "#C0392B"]
   };
-  function statusLabel(s) { return STATUS_LABELS[s] || s || "En attente"; }
-  function statusChip(s) {
-    var cls = "warn";
-    if (s === "acceptee" || s === "en_cours" || s === "devis_accepte") cls = "";
-    if (s === "terminee" || s === "validee") cls = "ok";
-    if (s === "annulee" || s === "refusee") cls = "red";
-    return '<span class="chip ' + cls + '">' + esc(statusLabel(s)) + "</span>";
+  function statusInfo(s) { return STATUS[s] || [s || "En attente", "#757575"]; }
+  function statusChip(s, uppercase) {
+    var inf = statusInfo(s);
+    var txt = uppercase ? inf[0].toUpperCase() : inf[0];
+    return '<span class="status-chip" style="background:' + inf[1] + '1A;color:' + inf[1] + '">' + esc(txt) + "</span>";
   }
   var PAIEMENT_LABELS = { en_attente: "En attente", bloque: "Bloqué en sécurité", debloque: "Débloqué", rembourse: "Remboursé" };
+  function isTerminal(o) { return ["validee", "annulee", "refusee", "archivee"].indexOf(o.statut) > -1; }
+  function isActiveOrder(o) { return !isTerminal(o); }
 
-  /* ---------------- Composants ---------------- */
-  function topbar(title, backHref) {
-    return '<div class="topbar">' +
-      (backHref ? '<a class="iconbtn" href="' + backHref + '" aria-label="Retour">←</a>' : "") +
-      "<h1>" + esc(title) + "</h1></div>";
+  /* ---------- Composants ---------- */
+  function appBarBack(title, backHref, actionsHTML) {
+    return '<div class="appbar">' +
+      '<a class="iconbtn ab-back" href="' + esc(backHref || "#/home") + '" aria-label="Retour">' + mi("arrow_back") + "</a>" +
+      '<div class="ab-title">' + esc(title || "") + "</div>" +
+      '<div class="ab-actions">' + (actionsHTML || "") + "</div></div>";
   }
-  function isFav(id) { return state.favorites.indexOf(id) > -1; }
-  function favButton(a) {
-    var on = isFav(a.id);
-    return '<button type="button" class="fav-btn' + (on ? " active" : "") + '" data-action="fav" data-id="' + a.id + '" aria-label="Ajouter aux favoris">' + (on ? "♥" : "♡") + "</button>";
+  function badgeIcon(iconName, count, href, label) {
+    return '<a class="badgewrap iconbtn" href="' + esc(href) + '" aria-label="' + esc(label) + '">' + mi(iconName) +
+      (count > 0 ? '<span class="badgedot">' + (count > 99 ? "99+" : count) + "</span>" : "") + "</a>";
+  }
+  function catCard(cat) {
+    var nb = (DATA.categories[cat] || []).length;
+    return '<a class="cat-card" href="#/categorie/' + encodeURIComponent(cat) + '">' +
+      '<div class="cat-circle">' + mi(catIcon(cat), 30, "rgba(26,60,110,.5)") +
+      '<img loading="lazy" alt="" src="' + esc(catImage(cat)) + '" onerror="this.remove()"></div>' +
+      '<div class="cat-name">' + esc(cat) + "</div>" +
+      '<div class="cat-count">' + nb + " métier" + (nb > 1 ? "s" : "") + "</div></a>";
+  }
+  function avatar60(a) {
+    var photo = a.photoUrl || "";
+    return '<div class="ava60">' + mi("person", 30, a.dispo === false ? "#BDBDBD" : "#1A3C6E") +
+      (photo ? '<img alt="" src="' + esc(photo) + '" onerror="this.remove()">' : "") +
+      (a.dispo === false ? '<div class="block-ov">' + mi("block", 20, "#fff") + "</div>" : "") + "</div>";
+  }
+  function distChipHTML(a) {
+    var d = a.distanceKm;
+    if (d === null || d === undefined || isNaN(Number(d))) return "";
+    var txt = Number(d) < 1 ? Math.round(Number(d) * 1000) + " m" : Number(d).toFixed(1) + " km";
+    return '<span class="dist-chip">' + mi("directions_run", 10, "#1A3C6E") + esc(txt) + "</span>";
   }
   function artisanCard(a) {
-    return '<a class="card artisan-card" href="#/artisan/' + a.id + '" style="display:block;text-decoration:none;color:inherit">' +
-      '<div class="row">' + avatarHTML(a.nom) +
-      '<div class="grow">' +
-      '<p class="art-name">' + esc(a.nom) + (a.verifie ? ' <span class="verif" title="Profil vérifié">✔</span>' : "") + "</p>" +
-      '<p class="art-job">' + esc(a.metier) + "</p>" +
-      '<p class="art-meta">📍 ' + esc(a.ville) + " · " + esc(a.quartier) +  + distLabel(a) + "</p>" +
-      '<p class="art-meta">' + starsHTML(a.note) + ' <span class="note">' + a.note + "</span> (" + a.avis + " avis)</p>" +
-      "</div>" + favButton(a) + "</div>" +
-      '<div style="margin-top:8px">' + (a.dispo ? '<span class="chip ok">● Disponible</span>' : '<span class="chip off">Indisponible</span>') +
-      ' <span class="chip">' + esc(a.categorie) + "</span></div></a>";
+    var dispo = a.dispo !== false;
+    var nom = a.nom || "Artisan";
+    var note = Number(a.note) || 0;
+    return '<a class="artisan-card' + (dispo ? "" : " unavailable") + '" href="#/artisan/' + encodeURIComponent(a.id) + '">' +
+      '<div class="ac-in">' + avatar60(a) +
+      '<div class="ac-main">' +
+        '<div class="ac-row1"><span class="ac-name">' + esc(nom) + "</span>" +
+          '<span class="avail-dot"></span>' +
+          (a.verifie ? mi("verified", 15, "#27AE60") : "") + "</div>" +
+        '<div class="ac-row1"><span class="ac-job" style="flex:1">' + esc(a.metier || "") + "</span>" +
+          (dispo ? "" : '<span class="indispo-tag">INDISPONIBLE</span>') + "</div>" +
+        '<div class="ac-loc">' + mi("location_on", 14, "#757575") +
+          '<span class="loc-txt">' + esc(a.ville || "") + " - " + esc(a.quartier || "") + "</span>" + distChipHTML(a) + "</div>" +
+        '<div class="ac-note">' + mi("star", 14, "#F39C12") +
+          "<span>" + note.toFixed(1) + " (" + (Number(a.avis) || 0) + " avis)</span><span class=\"sp\"></span>" +
+          '<span class="ac-orders">' + mi("assignment_turned_in", 14, dispo ? "#1A3C6E" : "#BDBDBD") +
+          (Number(a.commandes) || 0) + " commande" + ((Number(a.commandes) || 0) > 1 ? "s" : "") + "</span></div>" +
+      "</div>" + mi("arrow_forward_ios", 16, "rgba(117,117,117,.85)") + "</div></a>";
   }
-  function emptyState(icon, titre, texte, btnHref, btnLabel) {
-    return '<div class="empty"><div class="big">' + icon + "</div><h3>" + esc(titre) + "</h3><p>" + esc(texte) + "</p>" +
-      (btnHref ? '<p><a class="btn btn-blue" style="width:auto;display:inline-flex" href="' + btnHref + '">' + esc(btnLabel) + "</a></p>" : "") + "</div>";
+  function metierCard(nom, sub, href) {
+    return '<a class="metier-card" href="' + esc(href) + '">' +
+      '<span class="metier-ico">' + mi("work_outline", 24, "#1A3C6E") + "</span>" +
+      '<span class="metier-main"><span class="metier-name">' + esc(nom) + "</span>" +
+      '<span class="metier-sub" style="display:block">' + esc(sub) + "</span></span>" +
+      mi("chevron_right", 28, "#1A3C6E") + "</a>";
+  }
+  function emptyCenter(iconName, titre, texte, btnHTML, big) {
+    return '<div class="center-empty">' + mi(iconName, big ? 64 : 72, "#BDBDBD") +
+      "<h3>" + esc(titre) + "</h3>" + (texte ? "<p>" + esc(texte) + "</p>" : "") + (btnHTML || "") + "</div>";
+  }
+  function field(label, innerHTML, errId) {
+    return '<div class="field"><label>' + esc(label) + "</label>" + innerHTML +
+      (errId ? '<div class="ferr" id="' + errId + '" hidden></div>' : "") + "</div>";
+  }
+  function textInput(idName, attrs, preIcon, type) {
+    var pre = preIcon ? '<span class="pre-ico mi" aria-hidden="true">' + esc(preIcon) + "</span>" : "";
+    var cls = "input" + (preIcon ? " has-pre" : "");
+    return '<div class="inputwrap">' + pre +
+      '<input class="' + cls + '" id="' + idName + '" name="' + idName + '" type="' + (type || "text") + '" ' + (attrs || "") + "></div>";
+  }
+  function eyeButton(targetId) {
+    return '<button type="button" class="eye-btn" data-action="toggle-pass" data-target="' + esc(targetId) + '" aria-label="Afficher/masquer le mot de passe">' + mi("visibility_off", 24, "#3C3C41") + "</button>";
+  }
+  function villeSelect(idName, selected, placeholder) {
+    var opts = '<option value="">' + esc(placeholder || "Sélectionner une ville") + "</option>" +
+      VILLES.map(function (v) {
+        return '<option value="' + esc(v) + '"' + (v === selected ? " selected" : "") + ">" + esc(v) + "</option>";
+      }).join("");
+    return '<select class="input" id="' + idName + '" name="' + idName + '">' + opts + "</select>";
+  }
+  function quartierOptions(ville, selected) {
+    var qs = (DATA.villes[ville] || []);
+    var out = '<option value="">' + (qs.length ? "Tous les quartiers" : "Sélectionnez d'abord une ville") + "</option>";
+    qs.forEach(function (q) {
+      out += '<option value="' + esc(q) + '"' + (q === selected ? " selected" : "") + ">" + esc(q) + "</option>";
+    });
+    return out;
+  }
+  function villeQuartierFields(prefix, villeSel, quartierSel, required) {
+    return field(required ? "Ville *" : "Ville", villeSelect(prefix + "-ville", villeSel || "", required ? "Sélectionner votre ville" : "Toutes les villes"), prefix + "-ville-err") +
+      field(required ? "Quartier *" : "Quartier",
+        '<select class="input" id="' + prefix + '-quartier" name="' + prefix + '-quartier">' + quartierOptions(villeSel || "", quartierSel || "") + "</select>",
+        prefix + "-quartier-err");
+  }
+  function showFieldErr(id, msg) {
+    var el = document.getElementById(id);
+    if (el) { el.textContent = msg || ""; el.hidden = !msg; }
   }
 
-  /* ---------------- Vues ---------------- */
+  /* ---------- Splash / Rôle / Auth (même rendu que Flutter) ---------- */
+  function viewSplash() {
+    return '<div class="splash"><img src="assets/images/app_icon.png" alt="Mon Artisan">' +
+      '<div class="splash-foot"><div class="spinner"></div><div class="ver">Version 1.0</div></div></div>';
+  }
+  function viewRole() {
+    return '<div class="scr"><img class="role-banner" src="assets/images/banner.jpg" alt="">' +
+      '<div class="role-content">' +
+      "<h1>Bienvenue sur Mon Artisan</h1>" +
+      '<div class="sub">Choisissez votre profil pour continuer</div>' +
+      '<div class="role-btns">' +
+      '<a class="btn" href="#/register?role=client">Je suis un Client</a>' +
+      '<a class="btn red" href="#/register?role=artisan">Je suis un Artisan</a>' +
+      "</div>" +
+      '<div class="role-login"><a class="linkbtn" href="#/login">Déjà inscrit ? Se connecter</a></div>' +
+      "</div></div>";
+  }
+  function passwordField(idName, label, hint, attrs) {
+    return '<div class="field"><label for="' + idName + '">' + esc(label) + "</label>" +
+      '<div class="inputwrap"><span class="pre-ico mi" aria-hidden="true">lock_outline</span>' +
+      '<input class="input has-pre" id="' + idName + '" name="' + idName + '" type="password" placeholder="' + esc(hint) + '" ' + (attrs || "") + ">" +
+      eyeButton(idName) + "</div>" +
+      '<div class="ferr" id="' + idName + '-err" hidden></div></div>';
+  }
+  function viewLogin() {
+    return '<div class="appbar"><a class="iconbtn ab-back" href="#/role" aria-label="Retour">' + mi("arrow_back") + "</a>" +
+      '<div class="ab-title">' + "</div></div>" +
+      '<div class="scr"><form class="auth-pad" id="login-form" novalidate>' +
+      "<h1>Connexion</h1>" +
+      '<div class="sub">Connectez-vous pour continuer</div>' +
+      '<div style="height:32px"></div>' +
+      field("Email ou Téléphone",
+        '<div class="inputwrap"><span class="pre-ico mi" aria-hidden="true">person_outline</span>' +
+        '<input class="input has-pre" id="li-id" name="identifiant" type="text" autocomplete="username" placeholder="Entrez votre email ou téléphone"></div>',
+        "li-id-err") +
+      '<div style="height:16px"></div>' +
+      passwordField("li-pass", "Mot de passe", "Entrez votre mot de passe", 'autocomplete="current-password"') +
+      '<div class="auth-right"><a class="linkbtn" style="font-size:12px;font-weight:600" href="#/forgot">Mot de passe oublié ?</a></div>' +
+      '<div style="height:24px"></div>' +
+      '<button class="btn" type="submit">Se connecter</button>' +
+      '<div class="auth-switch"><span>Pas encore de compte ?&nbsp;</span>' +
+      '<a class="linkbtn" href="#/register?role=client">S\'inscrire</a></div>' +
+      "</form></div>";
+  }
+  function allMetiersList() {
+    var out = [];
+    CATEGORIES.forEach(function (c) {
+      (DATA.categories[c] || []).forEach(function (m) { out.push({ nom: m, categorie: c }); });
+    });
+    return out;
+  }
+  function viewRegister(params) {
+    var role = params.role === "artisan" ? "artisan" : "client";
+    var isArtisan = role === "artisan";
+    var datalist = isArtisan
+      ? '<datalist id="metiers-list">' + allMetiersList().map(function (m) {
+          return '<option value="' + esc(m.nom) + '">';
+        }).join("") + "</datalist>" : "";
+    return appBarBack(isArtisan ? "Inscription Artisan" : "Inscription Client", "#/role-selection") +
+      '<div class="scr"><form class="auth-pad" id="register-form" data-role="' + role + '" novalidate>' +
+      '<h2 class="h2 dark" style="font-weight:600">'.replace('class="h2 dark"', 'class="h2 dark"') + "Créez votre compte</h2>" +
+      '<div class="body-s" style="margin-top:4px">Tous les champs sont obligatoires</div>' +
+      '<div style="height:24px"></div>' +
+      field("Nom *", textInput("reg-nom", 'placeholder="Entrez votre nom de famille" autocomplete="family-name"', "person_outline"), "reg-nom-err") +
+      field("Prénom *", textInput("reg-prenom", 'placeholder="Entrez votre prénom" autocomplete="given-name"', "person_outline"), "reg-prenom-err") +
+      field("Email *", textInput("reg-email", 'placeholder="exemple@email.com" type="email" autocomplete="email"', "mail_outline", "email"), "reg-email-err") +
+      field("Téléphone *", textInput("reg-tel", 'placeholder="+229 01 XX XX XX XX" autocomplete="tel"', "phone_outlined", "tel"), "reg-tel-err") +
+      villeQuartierFields("reg", "", "", true) +
+      (isArtisan
+        ? field("Votre métier *",
+            '<div class="inputwrap"><span class="pre-ico mi" aria-hidden="true">work_outline</span>' +
+            '<input class="input has-pre" id="reg-metier" name="metier" list="metiers-list" placeholder="Tapez un métier : Coiffeur, Plombier..."></div>' +
+            '<div class="ferr" id="reg-metier-err" hidden></div>') + datalist
+        : "") +
+      passwordField("reg-pass", "Mot de passe *", "8 caractères, majuscule, minuscule, chiffre et symbole", 'autocomplete="new-password"') +
+      passwordField("reg-pass2", "Confirmer le mot de passe *", "Retapez votre mot de passe", 'autocomplete="new-password"') +
+      '<div style="height:16px"></div>' +
+      '<label class="checkrow"><input type="checkbox" id="reg-cgu"><span>J’ai lu et j’accepte les ' +
+      '<a href="#/legal/terms">Conditions Générales d’Utilisation</a> et la ' +
+      '<a href="#/legal/privacy">Politique de Confidentialité</a> de Mon Artisan.</span></label>' +
+      '<label class="checkrow"><input type="checkbox" id="reg-data"><span>J’accepte expressément la collecte de mes données personnelles et leur transfert pour hébergement sur l’infrastructure Cloud de Google LLC située aux États-Unis, ainsi que le traitement de mes médias par Cloudinary, conformément à l’autorisation APDP n° 2026-677/AT/APDP/DST/SC.</span></label>' +
+      '<div class="ferr" id="reg-cgu-err" hidden></div>' +
+      '<div class="ferr" id="reg-data-err" hidden></div>' +
+      '<div style="height:20px"></div>' +
+      '<button class="btn" type="submit">S\'inscrire</button>' +
+      '<div class="auth-switch"><span>Déjà un compte ?&nbsp;</span>' +
+      '<a class="linkbtn" href="#/login">Se connecter</a></div>' +
+      "</form></div>";
+  }
+  function viewForgot() {
+    return appBarBack("", "#/login") +
+      '<div class="scr">' +
+      '<div class="logo-card"><img src="assets/images/logo_mon_artisan.png" alt="Mon Artisan"></div>' +
+      '<div class="logo-word">MON ARTISAN</div>' +
+      '<div class="big-card"><form id="forgot-form" novalidate>' +
+      mi("lock_reset", 34, "#1A3C6E") +
+      '<h1 class="h1-styled" style="font-size:28px;font-weight:700;color:#1A3C6E;margin:18px 0 8px">Mot de passe oublié ?</h1>' +
+      '<p class="body-m" style="margin:0 0 20px">Entrez votre adresse e-mail et nous vous enverrons un lien pour réinitialiser votre mot de passe.</p>' +
+      '<div id="forgot-zone">' +
+      field("Email", '<div class="inputwrap"><span class="pre-ico mi" aria-hidden="true">mail_outline</span>' +
+        '<input class="input has-pre" id="fp-email" name="email" type="email" placeholder="exemple@email.com"></div>', "fp-email-err") +
+      '<button class="btn mt8" type="submit">Envoyer le lien</button>' +
+      "</div></form></div></div>";
+  }
+  function viewChangePassword() {
+    return appBarBack("Changer le mot de passe", "#/settings") +
+      '<div class="scr">' +
+      '<div class="logo-card"><img src="assets/images/logo_mon_artisan.png" alt="Mon Artisan"></div>' +
+      '<div class="logo-word">MON ARTISAN</div>' +
+      '<div class="big-card"><form id="change-pass-form" novalidate>' +
+      '<h2 class="h2" style="margin-bottom:8px">Sécurisez votre compte</h2>' +
+      '<p class="body-m" style="margin:0 0 20px">Choisissez un nouveau mot de passe fort pour protéger votre compte.</p>' +
+      '<div class="field"><label for="cp-old">Mot de passe actuel</label>' +
+      '<div class="inputwrap"><input class="input" id="cp-old" name="ancien" type="password" placeholder="Saisissez votre mot de passe actuel"></div>' +
+      '<div class="ferr" id="cp-old-err" hidden></div></div>' +
+      passwordField("cp-new", "Nouveau mot de passe", "Saisissez votre nouveau mot de passe") +
+      passwordField("cp-new2", "Confirmer le nouveau mot de passe", "Confirmez votre nouveau mot de passe") +
+      '<button class="btn mt8" type="submit">Changer le mot de passe</button>' +
+      "</form></div></div>";
+  }
+
+  /* ---------- Accueil client (HomeClientScreen Flutter) ---------- */
+  var carouselTimer = null;
+  var BANNERS = [
+    { img: "assets/images/image1.jpg", title: "Des professionnels qualifiés", sub: "Trouvez les meilleurs artisans près de chez vous" },
+    { img: "assets/images/image2.jpg", title: "Un service rapide", sub: "Contactez un artisan disponible près de chez vous" },
+    { img: "assets/images/image3.jpg", title: "Besoin d'un dépannage ?", sub: "Nos artisans sont disponibles et à l'écoute" }
+  ];
+  function homeAppBar() {
+    var items = "";
+    items += '<button type="button" data-action="menu-go" data-val="edit-profile">' + mi("person_outline", 22, "#1A3C6E") + "Modifier mon profil</button>";
+    items += '<button type="button" data-action="menu-go" data-val="orders">' + mi("history", 22, "#1A3C6E") + "Mes commandes</button>";
+    if (state.user && state.user.role === "artisan") {
+      items += '<button type="button" data-action="menu-go" data-val="artisan-home">' + mi("swap_horiz", 22, "#1A3C6E") + "Passer en mode Artisan</button>";
+    }
+    items += '<button type="button" data-action="menu-go" data-val="settings">' + mi("settings", 22, "#1A3C6E") + "Paramètres</button>";
+    items += '<button type="button" class="danger" data-action="menu-go" data-val="logout">' + mi("logout", 22, "#C0392B") + "Déconnexion</button>";
+    return '<div class="appbar">' +
+      '<div class="ab-title no-back" style="padding-left:20px"><span class="logo-rich"><span class="lg-mon">Mon </span><span class="lg-art">Artisan</span></span></div>' +
+      '<div class="ab-actions">' +
+      badgeIcon("chat_bubble_outline", unreadMsgCount(), "#/conversations", "Messages") +
+      badgeIcon("notifications_none", unreadNotifCount(), "#/notifications", "Notifications") +
+      '<span class="popup-wrap"><button type="button" class="iconbtn" data-action="home-menu" aria-label="Menu">' + mi("menu") + "</button>" +
+      '<span class="popup-menu" id="home-menu" hidden>' + items + "</span></span>" +
+      "</div></div>";
+  }
+  function ongoingCard(o) {
+    var a = artisanById(o.artisanId);
+    var amt = Number(o.montant) > 0 ? Math.round(Number(o.montant)) + " F" : "";
+    return '<a class="ongoing-card" href="#/commande/' + encodeURIComponent(o.id) + '">' +
+      '<div class="ongoing-top">' + statusChip(o.statut, true) +
+      (amt ? '<span class="ongoing-amt">' + esc(amt) + "</span>" : "") + "</div>" +
+      '<div class="ongoing-job ellipsis">' + esc(o.metier || (a ? a.metier : "")) + "</div>" +
+      '<div class="ongoing-desc">' + esc(o.description || "") + "</div>" +
+      '<div class="ongoing-date">' + mi("access_time", 14, "#757575") +
+      "<span>Prévu le " + fmtDateCourt(o.date) + "</span>" +
+      '<span class="chev mi" aria-hidden="true">arrow_forward_ios</span></div></a>';
+  }
   function viewHome() {
-    var prenom = state.profile.prenom;
-    var greeting = prenom ? "Bonjour " + prenom : "Bonjour";
-    var cats = CATEGORIES.slice(0, 6).map(function (c) {
-      return '<a class="cat-card" href="#/categorie/' + encodeURIComponent(c) + '" style="text-decoration:none;color:inherit">' +
-        '<span class="cat-ico">' + catIcon(c) + "</span><span class=\"cat-name\">" + esc(c) + "</span>" +
-        '<span class="cat-count">' + DATA.categories[c].length + " métiers</span></a>";
+    var active = state.orders.filter(isActiveOrder);
+    var locLine = "";
+    if (state.loc.ville) {
+      locLine = '<div class="loc-line" data-action="open-adv-search" role="button" aria-label="Modifier la localisation">' +
+        mi("location_on", 16, "#fff") +
+        '<span class="grow-t ellipsis">' + esc(state.loc.quartier ? state.loc.quartier + ", " + state.loc.ville : state.loc.ville) + "</span>" +
+        mi("edit", 14, "#fff") + "</div>";
+    }
+    var slides = BANNERS.map(function (b) {
+      return '<div class="car-slide"><img src="' + esc(b.img) + '" alt=""><div class="car-shade"></div>' +
+        '<div class="car-txt"><p class="car-t">' + esc(b.title) + '</p><p class="car-s">' + esc(b.sub) + "</p></div></div>";
     }).join("");
-    var proches = ARTISANS.filter(function (a) { return a.dispo; })
-      .sort(function (x, y) { return distValue(x) - distValue(y); }).slice(0, 4)
-      .map(artisanCard).join("");
-    var activeOrder = state.orders.filter(function (o) { return o.statut !== "annulee" && o.statut !== "validee"; })[0];
-    var popular = ["Maçon", "Électricien bâtiment", "Plombier", "Coiffeuse / Salon de coiffure femme", "Couturière / Styliste femme", "Mécanicien moto / zemidjan"];
-    var chips = popular.map(function (m) {
-      return '<a class="chip" style="text-decoration:none;padding:9px 14px;font-size:13.5px" href="#/resultats?metier=' + encodeURIComponent(m) + '">' + esc(m) + "</a>";
-    }).join(" ");
+    var ongoing = "";
+    if (!active.length) {
+      ongoing = '<div class="empty-order-card">' + mi("assignment", 48, "#757575") +
+        "<p>Aucune commande pour le moment</p>" +
+        '<a class="btn auto" href="#/search">Trouver un artisan</a></div>';
+    } else {
+      ongoing = '<div class="ongoing-row">' + active.map(ongoingCard).join("") + "</div>";
+    }
+    return homeAppBar() +
+      '<div class="scr">' +
+      '<div class="home-head">' +
+        '<h1 class="greeting">Bonjour ' + esc(prenomUser() || "") + "</h1>" +
+        '<p class="home-sub">Quel artisan cherchez-vous aujourd\'hui ?</p>' +
+        '<form class="home-search" id="home-search-form">' +
+          mi("search", 24, "rgba(117,117,117,.95)") +
+          '<input name="q" type="text" placeholder="Maçon, coiffeur, mécanicien..." aria-label="Rechercher un artisan">' +
+          '<button type="button" class="tune" data-action="open-adv-search" aria-label="Recherche avancée">' + mi("tune", 24, "#1A3C6E") + "</button>" +
+        "</form>" + locLine +
+      "</div>" +
+      '<div class="carousel"><div class="car-track" id="car-track">' + slides + "</div></div>" +
+      '<div class="sec-head" style="margin-top:28px"><h2>Nos catégories</h2>' +
+        '<a class="linkbtn" href="#/categories">Voir tout</a></div>' +
+      '<div class="cat-grid">' + CATEGORIES.slice(0, 4).map(catCard).join("") + "</div>" +
+      '<div class="sec-head" style="margin-top:32px"><h2>Commandes en cours</h2>' +
+        (active.length ? '<a class="linkbtn" href="#/commandes">Historique</a>' : "") + "</div>" +
+      '<div style="margin-top:12px">' + ongoing + "</div>" +
+      '<div style="height:32px"></div>' +
+      "</div>";
+  }
+  function startCarousel() {
+    stopCarousel();
+    var track = $("#car-track");
+    if (!track) return;
+    var idx = 0;
+    carouselTimer = setInterval(function () {
+      var t = $("#car-track");
+      if (!t) { stopCarousel(); return; }
+      var slide = t.children[0];
+      if (!slide) return;
+      idx = (idx + 1) % t.children.length;
+      t.scrollTo({ left: idx * (slide.offsetWidth + 16), behavior: "smooth" });
+    }, 3000);
+  }
+  function stopCarousel() { if (carouselTimer) { clearInterval(carouselTimer); carouselTimer = null; } }
 
-    return '<div class="hero">' +
-      '<p class="kicker">📍 ' + esc(state.profile.ville || "Bénin") + "</p>" +
-      "<h1>" + esc(greeting) + " !</h1>" +
-      '<p class="sub">Trouvez un artisan de confiance près de chez vous.</p>' +
-      '<form class="searchbar" id="home-search"><span aria-hidden="true" style="color:#8A96A8">⌕</span>' +
-      '<input type="search" name="q" placeholder="Maçon, coiffeur, mécanicien…" aria-label="Que cherchez-vous ?">' +
-      '<button type="submit">Rechercher</button></form></div>' +
-
-      '<div class="test-strip">' + (API_AVAILABLE ? "✓ <strong>Données réelles Mon Artisan</strong> — artisans chargés depuis la base Firestore via le serveur." : "🧪 <strong>Version test pour iPhone</strong> — les artisans présentés sont des exemples pour vos retours. Aucune commande réelle n’est envoyée.") + "</div>" +
-
-      (activeOrder ? '<div class="section"><div class="section-head"><h2>Commande en cours</h2></div>' +
-        orderCard(activeOrder) + "</div>" : "") +
-
-      '<div class="section"><div class="section-head"><h2>Catégories</h2>' +
-      '<a class="link-btn" href="#/categories" style="text-decoration:none">Voir tout</a></div>' +
-      '<div class="cat-grid">' + cats + "</div></div>" +
-
-      '<div class="section"><div class="section-head"><h2>Métiers populaires</h2></div>' +
-      '<div class="tag-row">' + chips + "</div></div>" +
-
-      '<div class="section"><div class="section-head"><h2>Artisans disponibles près de chez vous</h2>' +
-      '<a class="link-btn" href="#/recherche" style="text-decoration:none">Voir tout</a></div>' + proches + "</div>" +
-      '<div style="height:18px"></div>';
+  /* ---------- Feuilles modales (showModalBottomSheet Flutter) ---------- */
+  function openSheet(html, heightClass) {
+    $("#sheet-root").innerHTML =
+      '<div class="sheet-backdrop" data-action="sheet-backdrop"><div class="sheet ' + (heightClass || "") + '" role="dialog" aria-modal="true">' + html + "</div></div>";
+  }
+  function closeSheet() { $("#sheet-root").innerHTML = ""; }
+  function sheetHead(title, resetAction) {
+    return '<div class="sheet-handle"></div><div class="sheet-head"><div class="h3">' + esc(title) + "</div>" +
+      (resetAction ? '<button type="button" class="linkbtn grey" data-action="' + resetAction + '">Réinitialiser</button>' : "") +
+      "</div><div class=\"sheet-div\"></div>";
+  }
+  function openAdvancedSearch() {
+    var html = sheetHead("Recherche avancée", "adv-reset") +
+      '<div class="sheet-body"><form id="adv-search-form">' +
+      field("Que cherchez-vous ?",
+        '<div class="inputwrap"><span class="pre-ico mi" aria-hidden="true">search</span>' +
+        '<input class="input has-pre" name="q" type="text" placeholder="Maçon, coiffeur, mécanicien..."></div>') +
+      '<div style="height:20px"></div>' +
+      field("Catégorie",
+        '<div class="inputwrap"><span class="pre-ico mi" aria-hidden="true">category</span>' +
+        '<input class="input has-pre" name="categorie" list="cat-list" placeholder="Tapez une catégorie..."></div>') +
+      '<datalist id="cat-list">' + CATEGORIES.map(function (c) { return '<option value="' + esc(c) + '">'; }).join("") + "</datalist>" +
+      '<div style="height:20px"></div>' +
+      villeQuartierFields("adv", state.loc.ville || "", state.loc.quartier || "", false) +
+      '<div style="height:4px"></div>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center">' +
+        '<span style="font-size:14px;font-weight:600">Rayon de recherche</span>' +
+        '<span class="rayon-chip" id="rayon-val">10 km</span></div>' +
+      '<input type="range" class="slider" name="rayon" value="10" min="1" max="100" step="1" aria-label="Rayon de recherche">' +
+      '<div class="rayon-lbls"><span>1 km</span><span>100 km</span></div>' +
+      '<div style="height:32px"></div>' +
+      '<button class="btn" type="submit">' + mi("search", 20, "#fff") + "Rechercher des artisans</button>" +
+      "</form></div>";
+    openSheet(html, "h88");
   }
 
-  function viewCategories() {
-    var cards = CATEGORIES.map(function (c) {
-      return '<a class="cat-card" href="#/categorie/' + encodeURIComponent(c) + '" style="text-decoration:none;color:inherit">' +
-        '<span class="cat-ico">' + catIcon(c) + "</span><span class=\"cat-name\">" + esc(c) + "</span>" +
-        '<span class="cat-count">' + DATA.categories[c].length + " métiers</span></a>";
-    }).join("");
-    return topbar("Toutes les catégories", "#/home") +
-      '<div class="section"><p class="hint" style="margin-top:0">Les 13 catégories du répertoire des artisans au Bénin.</p>' +
-      '<div class="cat-grid">' + cards + "</div></div>";
+  /* ---------- Toutes les catégories (Rechercher un métier) ---------- */
+  function allCatResultsHTML(q) {
+    q = normalize(q);
+    if (!q) {
+      return '<div class="cat-grid" style="padding-top:20px">' + CATEGORIES.map(catCard).join("") + "</div>";
+    }
+    var res = [];
+    CATEGORIES.forEach(function (c) {
+      (DATA.categories[c] || []).forEach(function (m) {
+        if (normalize(m).indexOf(q) > -1 || normalize(c).indexOf(q) > -1) res.push({ nom: m, categorie: c });
+      });
+    });
+    if (!res.length) {
+      return '<div style="padding:32px;text-align:center" class="body-m">Aucun métier trouvé</div>';
+    }
+    return '<div class="pad16">' + res.map(function (r) {
+      return metierCard(r.nom, r.categorie, "#/search?metier=" + encodeURIComponent(r.nom));
+    }).join("") + "</div>";
+  }
+  function viewAllCategories() {
+    return appBarBack("Rechercher un métier", "#/home") +
+      '<div style="display:flex;flex-direction:column;flex:1;min-height:0">' +
+      '<div class="cat-search"><div class="cat-search-in">' + mi("search", 24, "#1A3C6E") +
+      '<input id="allcat-q" type="text" placeholder="Ex: Plombier, Menuisier...">' +
+      '<button type="button" class="clear hidden" id="allcat-clear" data-action="allcat-clear" aria-label="Effacer">' + mi("clear", 20, "#757575") + "</button>" +
+      "</div></div>" +
+      '<div class="scr" id="allcat-body">' + allCatResultsHTML("") + "</div></div>";
+  }
+  function refreshAllCat(q) {
+    var body = $("#allcat-body");
+    if (body) body.innerHTML = allCatResultsHTML(q);
+    var clr = $("#allcat-clear");
+    if (clr) clr.classList.toggle("hidden", !q);
   }
 
+  /* ---------- Métiers d'une catégorie ---------- */
   function viewCategory(cat) {
     var metiers = DATA.categories[cat] || [];
-    var list = metiers.map(function (m) {
-      return '<a class="menu-row" href="#/resultats?metier=' + encodeURIComponent(m) + '" style="text-decoration:none;color:inherit">' +
-        '<span class="ico">' + catIcon(cat) + "</span><span>" + esc(m) + '</span><span class="chev">›</span></a>';
-    }).join("");
-    var arts = ARTISANS.filter(function (a) { return a.categorie === cat; });
-    return topbar(cat, "#/categories") +
-      '<div class="section"><p class="hint" style="margin-top:0">' + metiers.length + " métiers dans cette catégorie.</p>" + list +
-      (arts.length ? '<h2 style="font-size:17px;margin:20px 0 12px">Artisans dans cette catégorie</h2>' + arts.map(artisanCard).join("") : "") +
-      "</div>";
-  }
-
-  function villeOptions(selected) {
-    return '<option value="">Toutes les villes</option>' + VILLES.map(function (v) {
-      return '<option value="' + esc(v) + '"' + (v === selected ? " selected" : "") + ">" + esc(v) + "</option>";
-    }).join("");
-  }
-  function quartierOptions(ville) {
-    var qs = (ville && DATA.villes[ville]) || [];
-    return '<option value="">Tous les quartiers</option>' + qs.map(function (q) {
-      return '<option value="' + esc(q) + '">' + esc(q) + "</option>";
-    }).join("");
-  }
-
-  function viewSearch(params) {
-    params = params || {};
-    var catOpts = '<option value="">Toutes les catégories</option>' + CATEGORIES.map(function (c) {
-      return '<option value="' + esc(c) + '"' + (c === params.categorie ? " selected" : "") + ">" + esc(c) + "</option>";
-    }).join("");
-    var rayon = params.rayon || 25;
-    return topbar("Rechercher un artisan", "#/home") +
-      '<form class="section" id="search-form">' +
-      '<div class="field"><label for="sf-metier">Que cherchez-vous ?</label>' +
-      '<input class="input" id="sf-metier" name="metier" value="' + esc(params.metier || "") + '" placeholder="Maçon, coiffeur, mécanicien…"></div>' +
-      '<div class="field"><label for="sf-cat">Catégorie</label><select class="input" id="sf-cat" name="categorie">' + catOpts + "</select></div>" +
-      '<div class="field"><label for="sf-ville">Ville</label><select class="input" id="sf-ville" name="ville">' + villeOptions(params.ville || "") + "</select></div>" +
-      '<div class="field"><label for="sf-quartier">Quartier</label><select class="input" id="sf-quartier" name="quartier">' + quartierOptions(params.ville || "") + "</select>" +
-      '<div class="help">Sélectionnez d’abord une ville pour voir ses quartiers.</div></div>' +
-      '<div class="field"><label for="sf-rayon">Rayon de recherche : <span id="rayon-val">' + rayon + " km</span></label>" +
-      '<input type="range" id="sf-rayon" name="rayon" min="1" max="100" step="1" value="' + rayon + '"></div>' +
-      '<div class="switch-row"><span><strong>Disponibles uniquement</strong><br><span class="hint small">Artisans libres maintenant</span></span>' +
-      '<label class="switch"><input type="checkbox" id="sf-dispo" name="dispo" ' + (params.dispo ? "checked" : "") + '><span class="track"></span></label></div>' +
-      '<button class="btn btn-red" type="submit" style="margin-top:12px">Rechercher des artisans</button>' +
-      "</form>" +
-      '<div class="section"><p class="hint center">💡 Astuce : touchez une catégorie sur l’accueil pour parcourir les métiers un par un.</p></div>';
-  }
-
-  function filterArtisans(p) {
-    var q = normalize(p.metier);
-    return ARTISANS.filter(function (a) {
-      if (q && normalize(a.metier).indexOf(q) === -1 && normalize(a.nom).indexOf(q) === -1) return false;
-      if (p.categorie && a.categorie !== p.categorie) return false;
-      if (p.ville && a.ville !== p.ville) return false;
-      if (p.quartier && normalize(a.quartier).indexOf(normalize(p.quartier)) === -1) return false;
-      if (p.rayon && a.distanceKm !== null && a.distanceKm !== undefined && a.distanceKm > Number(p.rayon)) return false;
-      if (p.dispo === "1" && !a.dispo) return false;
-      return true;
-    }).sort(function (x, y) { return distValue(x) - distValue(y); });
-  }
-
-  function viewResults(params) {
-    var results = filterArtisans(params);
-    var chips = "";
-    if (params.metier) chips += '<span class="chip">« ' + esc(params.metier) + " »</span> ";
-    if (params.ville) chips += '<span class="chip">' + esc(params.ville) + "</span> ";
-    if (params.rayon) chips += '<span class="chip">≤ ' + esc(params.rayon) + " km</span> ";
-    var body = results.length ? results.map(artisanCard).join("")
-      : emptyState("🔎", "Aucun artisan trouvé", "Essayez d’élargir le rayon ou de choisir une autre ville.", "#/recherche", "Modifier ma recherche");
-    return topbar("Résultats", "#/recherche") +
-      '<div class="section"><p style="margin:0 0 8px"><strong>' + results.length + " artisan(s)</strong> trouvé(s)</p>" +
-      (chips ? '<div class="tag-row" style="margin-bottom:12px">' + chips + "</div>" : "") + body + "</div>";
-  }
-
-  function artisanReviews(a) {
-    var seed = 0;
-    for (var i = 0; i < a.id.length; i++) seed += a.id.charCodeAt(i);
-    var pool = [
-      { n: "Serge A.", t: "Travail propre et terminé dans les délais. Je recommande.", s: 5 },
-      { n: "Carole M.", t: "Très professionnel, explique bien avant de commencer. Merci !", s: 5 },
-      { n: "Idriss T.", t: "Bon rapport qualité-prix, je referai appel.", s: 4 },
-      { n: "Prisca D.", t: "Ponctuel et de bons conseils. Résultat impeccable.", s: 5 }
-    ];
-    var out = [];
-    for (var k = 0; k < 3; k++) {
-      var r = pool[(seed + k) % pool.length];
-      out.push('<div class="review"><p style="margin:0"><strong>' + r.n + "</strong> " + starsHTML(r.s) + "</p>" +
-        '<p class="muted" style="margin:4px 0 0">' + r.t + "</p></div>");
+    var titre = (cat || "").trim() || "Catégorie";
+    if (!metiers.length) {
+      return appBarBack(titre, "#/home") +
+        '<div class="scr">' + emptyCenter("category", "Catégorie introuvable", "Choisissez une autre catégorie depuis l'accueil.") + "</div>";
     }
-    return out.join("");
+    var villeParam = state.loc.ville ? "&ville=" + encodeURIComponent(state.loc.ville) : "";
+    return appBarBack(titre, "#/home") +
+      '<div class="scr">' +
+      '<div class="cat-banner"><img alt="" src="' + esc(catImage(cat)) + '" onerror="this.remove()">' +
+        '<div class="cb-ov">' + mi(catIcon(cat), 36, "#fff") + '<span class="cb-t">' + esc(titre) + "</span></div></div>" +
+      '<div style="padding:0 16px 24px">' + metiers.map(function (m) {
+        return metierCard(m, "Voir les artisans", "#/search?metier=" + encodeURIComponent(m) + villeParam);
+      }).join("") + "</div></div>";
   }
 
+  /* ---------- Recherche d'artisans (SearchArtisanScreen) ---------- */
+  var searchSort = "distance";
+  var searchCtx = null;
+  function searchScore(a, q, cat) {
+    var score = 0;
+    var mq = normalize(q), mm = normalize(a.metier), mc = normalize(a.categorie);
+    if (mq) {
+      if (mm === mq) score += 30;
+      else if (mm.indexOf(mq) > -1) score += 20;
+      else if (mc.indexOf(mq) > -1) score += 10;
+      else if (normalize(mq).indexOf(mm) > -1 && mm.length > 2) score += 8;
+    }
+    if (cat && normalize(a.categorie) === normalize(cat)) score += 15;
+    return score;
+  }
+  function filterArtisans(p) {
+    var q = p.query || p.metier || "";
+    var list = ARTISANS.filter(function (a) {
+      if ((q || p.categorie) && searchScore(a, q, p.categorie) === 0) return false;
+      if (p.ville && normalize(a.ville) !== normalize(p.ville)) return false;
+      if (p.quartier && normalize(a.quartier) !== normalize(p.quartier)) return false;
+      var rayon = Number(p.rayon) || 50;
+      if (a.distanceKm !== null && a.distanceKm !== undefined && Number(a.distanceKm) > rayon) return false;
+      return true;
+    });
+    list.forEach(function (a) { a._score = searchScore(a, q, p.categorie); });
+    list.sort(function (x, y) {
+      if (y._score !== x._score) return y._score - x._score;
+      if (searchSort === "distance" && x.distanceKm != null && y.distanceKm != null) {
+        return Number(x.distanceKm) - Number(y.distanceKm);
+      }
+      return (Number(y.note) || 0) - (Number(x.note) || 0);
+    });
+    return list;
+  }
+  function openSearchFilters() {
+    if (!searchCtx) return;
+    var c = searchCtx;
+    var html = sheetHead("Filtres", "search-reset") +
+      '<div class="sheet-body"><form id="search-filter-form">' +
+      field("Ville", villeSelect("sf-ville", c.ville || "", "Toutes les villes")) +
+      '<div style="height:0px"></div>' +
+      field("Quartier", '<select class="input" id="sf-quartier" name="sf-quartier">' + quartierOptions(c.ville || "", c.quartier || "") + "</select>") +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px">' +
+        '<span style="font-size:14px;font-weight:600">Rayon de recherche</span>' +
+        '<span class="rayon-chip" id="sf-rayon-val">' + (c.rayon || 50) + ' km</span></div>' +
+      '<input type="range" class="slider" name="rayon" value="' + (c.rayon || 50) + '" min="1" max="100" step="1" aria-label="Rayon de recherche">' +
+      '<div class="rayon-lbls"><span>1 km</span><span>100 km</span></div>' +
+      '<div style="height:24px"></div>' +
+      '<button class="btn" type="submit">' + mi("tune", 20, "#fff") + "Appliquer les filtres</button>" +
+      "</form></div>";
+    openSheet(html, "h75");
+  }
+  function viewSearch(p) {
+    var keyword = p.query || p.q || p.metier || "";
+    var cat = p.categorie || "";
+    var ville = p.ville || "";
+    var quartier = p.quartier || "";
+    var rayon = Number(p.rayon) || 50;
+    searchCtx = { query: p.query || p.q || "", metier: p.metier || "", categorie: cat, ville: ville, quartier: quartier, rayon: rayon };
+    var hasSearched = !!(keyword || cat || ville || quartier);
+    var titre = (hasSearched && keyword) ? keyword : (cat || p.metier || p.query || p.q || "Tous les artisans");
+    var actions = '<button type="button" class="iconbtn" data-action="open-search-filters" aria-label="Filtres">' + mi("tune") + "</button>";
+    var chips = "";
+    if (ville) {
+      chips += '<span class="fchip">' + mi("location_on", 16, "#1A3C6E") + esc(ville) +
+        '<button type="button" class="rm" data-action="chip-remove-ville" aria-label="Retirer la ville" style="border:0;background:none;padding:0;display:grid;place-items:center">' + mi("close", 14, "#1A3C6E") + "</button></span>";
+    }
+    if (quartier) {
+      chips += '<span class="fchip">' + mi("home_work", 16, "#1A3C6E") + esc(quartier) +
+        '<button type="button" class="rm" data-action="chip-remove-quartier" aria-label="Retirer le quartier" style="border:0;background:none;padding:0;display:grid;place-items:center">' + mi("close", 14, "#1A3C6E") + "</button></span>";
+    }
+    chips += '<span class="fchip">' + mi("straighten", 16, "#1A3C6E") + rayon + " km</span>";
+    var body;
+    if (!hasSearched) {
+      body = '<div class="scr">' + emptyCenter("manage_search", "Que recherchez-vous ?",
+        "Saisissez un métier ou un mot-clé, puis utilisez les filtres pour définir votre distance.") + "</div>";
+    } else {
+      var results = filterArtisans({ query: p.query || p.q || "", metier: p.metier || "", categorie: cat, ville: ville, quartier: quartier, rayon: rayon });
+      var sortRow = '<div class="sort-row"><span class="lbl">Trier :</span>' +
+        '<button type="button" class="sortchip' + (searchSort === "note" ? " selected" : "") + '" data-action="search-sort" data-val="note">Note</button>' +
+        '<button type="button" class="sortchip' + (searchSort === "distance" ? " selected" : "") + '" data-action="search-sort" data-val="distance">Distance</button></div>';
+      if (!results.length) {
+        body = '<div class="scr"><div style="padding-top:8px">' + sortRow + "</div>" +
+          emptyCenter("search_off", "Aucun artisan trouvé",
+            "Essayez d'élargir le rayon de recherche\nou de modifier vos filtres.",
+            '<button type="button" class="btn outline auto" data-action="search-widen">' + mi("refresh", 18, "#1A3C6E") + "Élargir la recherche</button>") + "</div>";
+      } else {
+        body = '<div class="scr"><div style="padding:8px 16px 0">' + sortRow + "</div>" +
+          '<div class="pad16">' + results.map(artisanCard).join("") + "</div></div>";
+      }
+    }
+    return appBarBack(titre, "#/home", actions) +
+      '<div style="display:flex;flex-direction:column;flex:1;min-height:0">' +
+      '<div class="search-top" style="padding:8px 16px 12px">' +
+        '<form class="search-row" id="search-form">' +
+          '<div class="search-field">' + mi("search", 24, "#3C3C41") +
+          '<input name="keyword" type="text" value="' + esc(keyword) + '" placeholder="Mot-clé ou métier" aria-label="Mot-clé ou métier"></div>' +
+          '<button type="submit" class="btn-round" aria-label="Rechercher">' + mi("arrow_forward", 20, "#fff") + "</button>" +
+          '<button type="button" class="btn-round plain" data-action="search-my-location" aria-label="Actualiser ma position">' + mi("my_location", 24, "#1A3C6E") + "</button>" +
+        "</form>" +
+        '<div class="chips-row">' + chips + "</div>" +
+      "</div>" + body + "</div>";
+  }
+
+  /* ---------- Profil artisan (ArtisanProfileScreen) ---------- */
+  function statItem(iconName, value, label) {
+    return '<span class="stat-item">' + mi(iconName, 20, "#1A3C6E") +
+      '<span><span class="sv" style="display:block">' + esc(value) + '</span>' +
+      '<span class="sl" style="display:block">' + esc(label) + "</span></span></span>";
+  }
   function viewArtisan(id) {
     var a = artisanById(id);
-    if (!a) return topbar("Artisan", "#/home") + emptyState("😕", "Artisan introuvable", "Cet artisan n’existe plus dans la version test.", "#/home", "Retour à l’accueil");
-    var similar = ARTISANS.filter(function (x) { return x.categorie === a.categorie && x.id !== a.id; }).slice(0, 2);
-    return topbar(a.metier, "#/home") +
-      '<div class="section">' +
-      '<div class="card"><div class="row">' + avatarHTML(a.nom) +
-      '<div class="grow"><p class="art-name">' + esc(a.nom) + (a.verifie ? ' <span class="chip ok">✔ Vérifié</span>' : "") + "</p>" +
-      '<p class="art-job">' + esc(a.metier) + "</p>" +
-      '<p class="art-meta">📍 ' + esc(a.ville) + " · " + esc(a.quartier) +  + distLabel(a) + "</p>" +
-      "<p>" + starsHTML(a.note) + ' <span class="note">' + a.note + "</span> <span class=\"muted\">(" + a.avis + " avis)</span></p></div>" +
-      favButton(a) + "</div>" +
-      '<div style="margin-top:10px">' + (a.dispo ? '<span class="chip ok">● Disponible</span>' : '<span class="chip off">Indisponible momentanément</span>') +
-      ' <span class="chip">' + a.commandes + " commandes réalisées</span></div></div>" +
-
-      '<div class="btn-row"><a class="btn btn-red" href="#/commande-nouvelle?artisan=' + a.id + '">Commander</a>' +
-      '<a class="btn btn-outline" href="#/chat/' + a.id + '">✉ Message</a></div>' +
-      '<a class="btn btn-ghost" href="tel:' + esc(a.tel.replace(/\s/g, "")) + '">📞 Appeler l’artisan</a>' +
-
-      '<div class="card"><h2 style="font-size:17px;margin:0 0 8px">À propos</h2><p style="margin:0">' + esc(a.desc) + "</p></div>" +
-      '<div class="card"><h2 style="font-size:17px;margin:0 0 6px">Informations</h2>' +
-      '<div class="kv"><span class="k">Expérience</span><span class="v">' + a.experience + " ans</span></div>" +
-      '<div class="kv"><span class="k">Rayon d’action</span><span class="v">' + a.rayonKm + " km</span></div>" +
-      '<div class="kv"><span class="k">Atelier / zone</span><span class="v">' + esc(a.atelier) + "</span></div>" +
-      '<div class="kv"><span class="k">Catégorie</span><span class="v">' + esc(a.categorie) + "</span></div>" +
-      (a.certifs && a.certifs.length ? '<p class="small muted" style="margin:10px 0 2px">Certifications</p><div class="tag-row">' +
-        a.certifs.map(function (c) { return '<span class="chip ok">🎓 ' + esc(c) + "</span>"; }).join("") + "</div>" : "") +
+    if (!a) {
+      return appBarBack("Artisan", "#/home") + '<div class="scr">' +
+        emptyCenter("person", "Artisan introuvable", "Revenez à la liste des artisans pour choisir.") + "</div>";
+    }
+    var photo = a.photoUrl || "";
+    var rayonTxt = (a.rayonKm === null || a.rayonKm === undefined) ? "—" : String(Number(a.rayonKm));
+    if (rayonTxt.indexOf(".") === -1 && rayonTxt !== "—") rayonTxt += ".0";
+    var galerie = "";
+    if (a.photos && a.photos.length) {
+      galerie = '<div class="gap16"></div><section class="white-block"><h2 class="h3">Réalisations</h2>' +
+        '<div class="galerie-row">' + a.photos.map(function (p) {
+          return '<img src="' + esc(p) + '" alt="" onerror="this.remove()">';
+        }).join("") + "</div></section>";
+    }
+    var certifs = "";
+    if (a.certifs && a.certifs.length) {
+      certifs = '<div class="gap16"></div><section class="white-block"><h2 class="h3">Certifications</h2>' +
+        '<div style="height:12px"></div>' + a.certifs.map(function (c) {
+          return '<div class="cert-row">' + mi("verified_outlined", 20, "#1A3C6E") + "<span>" + esc(c) + "</span></div>";
+        }).join("") + "</section>";
+    }
+    return "<div style=\"display:flex;flex-direction:column;flex:1;min-height:0\">" +
+      '<div class="scr">' +
+      '<div class="profile-hero">' +
+        '<a class="iconbtn hero-back" href="javascript:history.back()" aria-label="Retour">' + mi("arrow_back") + "</a>" +
+        (photo ? '<img src="' + esc(photo) + '" alt="" onerror="this.remove()">' : "") +
+        '<div class="hero-fallback">' + mi("person", 80, "#fff") + "</div></div>" +
+      '<section class="white-block">' +
+        '<div style="display:flex;align-items:flex-start;gap:12px">' +
+          '<div style="flex:1;min-width:0"><h1 class="h2">' + esc(a.nom || "Artisan") + "</h1>" +
+          '<div class="body-l" style="color:#1A3C6E;font-weight:600;margin-top:4px">' + esc(a.metier || "") + "</div></div>" +
+          (a.verifie ? '<span class="verified-pill">' + mi("verified", 16, "#27AE60") + "Vérifié</span>" : "") +
+        "</div>" +
+        '<div class="rating-row">' + mi("star", 24, "#F39C12") +
+          '<span class="note">' + (Number(a.note) || 0).toFixed(1) + "</span>" +
+          '<span class="avis">(' + (Number(a.avis) || 0) + " avis)</span>" +
+          '<span class="loc">' + mi("location_on", 16, "#757575") + "<span>" + esc(a.ville || "") + " - " + esc(a.quartier || "") + "</span></span></div>" +
+        '<div class="stats-row">' +
+          statItem("work_outline", String(Number(a.commandes) || 0), "Commandes") +
+          statItem("access_time", String(Number(a.experience) || 0), "Ans d'exp.") +
+          statItem("location_searching", rayonTxt, "km rayon") +
+        "</div>" +
+      "</section>" +
+      '<div class="gap16"></div>' +
+      '<section class="white-block"><h2 class="h3">À propos</h2>' +
+        '<p class="body-m" style="color:#757575;line-height:1.5;margin-top:12px">' + esc(a.desc || "") + "</p></section>" +
+      galerie + certifs +
+      '<div class="gap16"></div>' +
+      '<section class="white-block"><div style="display:flex;justify-content:space-between;align-items:center">' +
+        '<h2 class="h3">Avis clients</h2>' +
+        '<button type="button" class="linkbtn" style="font-weight:600" data-action="artisan-reviews">Voir tout</button></div>' +
+        '<p class="body-m" style="color:#BDBDBD;margin-top:16px">Les avis seront affichés ici</p></section>' +
+      '<div style="height:24px"></div>' +
       "</div>" +
+      '<div class="bottombar">' +
+        '<a class="round-ico-btn blue" href="tel:' + esc(String(a.tel || "").replace(/\s/g, "")) + '" aria-label="Appeler l\'artisan">' + mi("phone", 24, "#1A3C6E") + "</a>" +
+        '<a class="round-ico-btn green" href="#/chat/' + encodeURIComponent(a.id) + '" aria-label="Discuter avec l\'artisan">' + mi("chat_bubble_outline", 24, "#27AE60") + "</a>" +
+        '<a class="btn" style="flex:1" href="#/commander/' + encodeURIComponent(a.id) + '">Commander</a>' +
+      "</div></div>";
+  }
 
-      '<div class="card"><div class="row"><div class="grow"><h2 style="font-size:17px;margin:0">Avis des clients</h2></div>' +
-      '<div>' + starsHTML(a.note) + ' <strong>' + a.note + "</strong></div></div>" + artisanReviews(a) + "</div>" +
+  /* ---------- Type de commande (SelectCommandeTypeScreen, non branché dans Flutter) ---------- */
+  function typeOptionCard(iconName, color, title, desc, features, badge, href) {
+    return '<a class="type-card" href="' + esc(href) + '">' +
+      '<div style="display:flex;align-items:center;gap:16px">' +
+        '<span class="type-ico" style="background:' + color + '1A">' + mi(iconName, 32, color) + "</span>" +
+        '<span style="flex:1;min-width:0"><span style="display:flex;align-items:center;gap:8px">' +
+          '<span class="h3" style="flex:1">' + esc(title) + "</span>" +
+          (badge ? '<span class="type-badge">' + esc(badge) + "</span>" : "") + "</span>" +
+          '<span class="body-m" style="color:#757575;display:block;margin-top:4px">' + esc(desc) + "</span></span></div>" +
+      '<div style="height:16px"></div>' +
+      features.map(function (f) {
+        return '<div class="feat-row">' + mi("check_circle", 18, "#27AE60") + "<span>" + esc(f) + "</span></div>";
+      }).join("") + "</a>";
+  }
+  function viewSelectType(id) {
+    var a = artisanById(id);
+    if (!a) return appBarBack("Type de commande", "#/home") + '<div class="scr">' + emptyCenter("person", "Artisan introuvable") + "</div>";
+    return appBarBack("Type de commande", "#/artisan/" + encodeURIComponent(a.id)) +
+      '<div class="scr"><div class="pad24">' +
+      '<div class="card" style="display:flex;align-items:center;gap:16px;padding:16px">' +
+        avatar60(a) +
+        '<div style="flex:1;min-width:0"><div class="body-l" style="font-weight:600">' + esc(a.nom || "Artisan") + "</div>" +
+        '<div class="body-m" style="color:#1A3C6E;margin-top:4px">' + esc(a.metier || "") + "</div></div></div>" +
+      '<div style="height:32px"></div>' +
+      '<h1 class="h2 center">Choisissez le type de commande</h1>' +
+      '<p class="body-m center" style="color:#757575;margin-top:8px">Sélectionnez l\'option qui correspond à votre situation</p>' +
+      '<div style="height:32px"></div>' +
+      typeOptionCard("build_circle", "#27AE60", "Je connais la panne",
+        "Vous savez exactement quel est le problème et ce qu'il faut réparer",
+        ["Description détaillée du problème", "L'artisan vous envoie un devis", "Paiement après acceptation du devis"], "",
+        "#/commander/" + encodeURIComponent(a.id) + "?type=panne_connue") +
+      '<div style="height:20px"></div>' +
+      typeOptionCard("search", "#1A3C6E", "J'ai besoin d'un diagnostic",
+        "Vous ne connaissez pas exactement le problème et avez besoin d'un diagnostic",
+        ["Frais de déplacement calculés automatiquement", "Diagnostic sur place par l'artisan", "Devis détaillé après diagnostic", "Vous décidez ensuite de continuer ou non"], "Recommandé",
+        "#/commander/" + encodeURIComponent(a.id) + "?type=diagnostic_requis") +
+      '<div style="height:32px"></div>' +
+      '<div class="warn-box">' + mi("info_outline", 24, "#F39C12") +
+        '<div><div class="wt">Information importante</div>' +
+        '<div class="wb">Tous les paiements passent par la plateforme pour votre sécurité. Ne payez jamais directement l\'artisan.</div></div></div>' +
+      "</div></div>";
+  }
 
-      (similar.length ? '<h2 style="font-size:17px;margin:18px 0 4px">Artisans similaires</h2>' + similar.map(artisanCard).join("") : "") +
+  /* ---------- Nouvelle commande (CreateCommandeScreen) ---------- */
+  function processStep(num, txt) {
+    return '<div class="step-row"><span class="step-num">' + num + "</span>" +
+      '<span class="step-txt" style="padding-top:2px">' + esc(txt) + "</span></div>";
+  }
+  function viewCreateCommande(id, params) {
+    var a = artisanById(id);
+    var type = params.type === "diagnostic_requis" ? "diagnostic_requis" : "panne_connue";
+    if (!a) {
+      return appBarBack("Nouvelle commande", "#/home") + '<div class="scr">' +
+        emptyCenter("person", "Artisan introuvable") + "</div>";
+    }
+    return "<div style=\"display:flex;flex-direction:column;flex:1;min-height:0\">" +
+      appBarBack("Nouvelle commande", "#/artisan/" + encodeURIComponent(a.id)) +
+      '<div class="scr">' +
+      '<div style="background:#fff;padding:16px;display:flex;align-items:center;gap:16px">' +
+        avatar60(a) +
+        '<div style="flex:1;min-width:0"><div class="body-l" style="font-weight:600">' + esc(a.nom || "Artisan") + "</div>" +
+        '<div class="body-m" style="color:#1A3C6E;margin-top:4px">' + esc(a.metier || "") + "</div></div></div>" +
+      '<div style="height:16px"></div>' +
+      '<section class="white-block" style="padding:24px"><form id="order-form" data-artisan="' + esc(a.id) + '" data-type="' + type + '" novalidate>' +
+        '<div style="display:flex;align-items:center;gap:12px">' + mi("build_circle", 28, "#27AE60") +
+          '<h2 class="h3" style="flex:1">Détails de la commande</h2></div>' +
+        '<div style="height:24px"></div>' +
+        field("Que faut-il faire ?",
+          '<textarea class="input" id="of-desc" name="description" rows="5" placeholder="Décrivez brièvement le travail à réaliser"></textarea>',
+          "of-desc-err") +
+        '<div style="height:16px"></div>' +
+        field("Adresse d'intervention",
+          '<div class="inputwrap"><span class="pre-ico mi" aria-hidden="true">location_on</span>' +
+          '<input class="input has-pre" id="of-adresse" name="adresse" type="text" placeholder="Où doit intervenir l\'artisan ?"></div>',
+          "of-adresse-err") +
+        '<button type="button" class="linkbtn" data-action="detect-position" style="padding:0 0 8px">' + mi("my_location", 18, "#1A3C6E") + " Détecter ma position</button>" +
+        '<div style="height:8px"></div>' +
+        '<div class="body-m" style="font-weight:600;color:#757575">Date et heure souhaitées (optionnel)</div>' +
+        '<div style="height:8px"></div>' +
+        '<div class="date-row">' +
+          '<label class="date-box"><span class="mi" aria-hidden="true">calendar_today</span>' +
+            '<span style="flex:1;min-width:0"><span class="dl" style="display:block">Date</span>' +
+            '<input type="date" id="of-date" name="date" aria-label="Date"></span></label>' +
+          '<label class="date-box"><span class="mi" aria-hidden="true">access_time</span>' +
+            '<span style="flex:1;min-width:0"><span class="dl" style="display:block">Heure</span>' +
+            '<input type="time" id="of-heure" name="heure" aria-label="Heure"></span></label>' +
+        "</div>" +
+        '<div style="height:24px"></div>' +
+        '<div class="info-box">' +
+          '<div class="ib-title">' + mi("info_outline", 24, "#1A3C6E") + "<span>Comment ça marche</span></div>" +
+          processStep("1", "L'artisan confirme sa disponibilité") +
+          processStep("2", "Il réalise le travail") +
+          '<div class="step-row" style="margin-bottom:0"><span class="step-num">3</span>' +
+          '<span class="step-txt" style="padding-top:2px">Vous validez et le notez</span></div>' +
+        "</div>" +
+        '<div style="height:24px"></div>' +
+        '<div class="body-m" style="font-weight:600;color:#1C1C1E">Photos du problème (optionnel)</div>' +
+        '<div style="height:12px"></div>' +
+        '<label class="photos-box" for="of-photos">' + mi("add_photo_alternate", 48, "#BDBDBD") +
+          '<span class="pt" id="photo-count-txt" style="display:block">Ajouter des photos (max 3)</span></label>' +
+        '<input type="file" id="of-photos" name="photos" accept="image/*" multiple class="hidden">' +
+        '<div class="photo-thumbs" id="photo-preview"></div>' +
+        '<div class="ferr" id="order-err" hidden></div>' +
+        '<div style="height:100px"></div>' +
+      "</form></section></div>" +
+      '<div class="bottombar"><button class="btn" type="submit" form="order-form">Envoyer la demande</button></div>' +
       "</div>";
   }
-
-  function viewOrderNew(params) {
-    var a = artisanById(params.artisan);
-    if (!a) return topbar("Nouvelle demande", "#/home") + emptyState("😕", "Artisan introuvable", "Revenez à la liste des artisans pour choisir.", "#/recherche", "Rechercher");
-    var today = new Date().toISOString().slice(0, 10);
-    var hours = ["08:00", "09:00", "10:00", "11:00", "14:00", "15:00", "16:00", "17:00"].map(function (h) {
-      return '<option value="' + h + '">' + h + "</option>";
-    }).join("");
-    return topbar("Nouvelle demande", "#/artisan/" + a.id) +
-      '<form class="section" id="order-form" data-artisan="' + a.id + '">' +
-      '<div class="card"><div class="row">' + avatarHTML(a.nom) +
-      '<div class="grow"><p class="art-name">' + esc(a.nom) + "</p><p class=\"art-job\">" + esc(a.metier) + "</p>" +
-      '<p class="art-meta">📍 ' + esc(a.ville) + " · " + esc(a.quartier) + "</p></div></div></div>" +
-
-      '<div class="field"><label for="of-nom">Votre nom complet <span class="req">*</span></label>' +
-      '<input class="input" id="of-nom" name="clientNom" required value="' + esc(((state.profile.prenom + " " + state.profile.nom) || "").trim()) + '" placeholder="Ex : Awa DOSSOU"></div>' +
-      '<div class="field"><label for="of-tel">Votre téléphone <span class="req">*</span></label>' +
-      '<input class="input" id="of-tel" name="clientTelephone" type="tel" inputmode="tel" required value="' + esc(state.profile.tel || "+229 ") + '" placeholder="+229 97 00 00 00"></div>' +
-      '<div class="field"><label>Type d’intervention</label>' +
-      '<div class="segmented" id="order-type-seg">' +
-      '<button type="button" class="active" data-action="order-type" data-val="panne_connue">Panne connue</button>' +
-      '<button type="button" data-action="order-type" data-val="diagnostic_requis">Diagnostic requis</button></div>' +
-      '<input type="hidden" name="typeCommande" id="order-type" value="panne_connue"></div>' +
-
-      '<div class="field"><label for="of-titre">Titre de la demande <span class="req">*</span></label>' +
-      '<input class="input" id="of-titre" name="titre" required placeholder="Ex : Réparer une fuite sous l’évier"></div>' +
-      '<div class="field"><label for="of-desc">Description du problème <span class="req">*</span></label>' +
-      '<textarea class="input" id="of-desc" name="description" required placeholder="Décrivez le travail à faire, l’état actuel, ce qui a déjà été essayé…"></textarea></div>' +
-      '<div class="field"><label for="of-ville">Ville <span class="req">*</span></label>' +
-      '<select class="input" id="of-ville" name="ville" required>' + villeOptions(state.profile.ville || "") + "</select></div>" +
-      '<div class="field"><label for="of-quartier">Quartier <span class="req">*</span></label>' +
-      '<input class="input" id="of-quartier" name="quartier" required placeholder="Ex : Akpakpa, Godomey…"></div>' +
-      '<div class="field"><label for="of-adresse">Adresse précise</label>' +
-      '<input class="input" id="of-adresse" name="adresse" placeholder="Repère, rue, maison…"></div>' +
-      '<div class="btn-row">' +
-      '<div class="field grow"><label for="of-date">Date souhaitée <span class="req">*</span></label>' +
-      '<input class="input" type="date" id="of-date" name="date" required min="' + today + '"></div>' +
-      '<div class="field grow"><label for="of-heure">Heure</label><select class="input" id="of-heure" name="heure">' + hours + "</select></div></div>" +
-      '<div class="field"><label for="of-montant">Montant estimé (FCFA)</label>' +
-      '<input class="input" type="number" inputmode="numeric" min="0" id="of-montant" name="montant" placeholder="Optionnel — l’artisan confirmera par devis">' +
-      '<div class="help">Commission Mon Artisan : 10 %. Le reste revient à l’artisan.</div></div>' +
-      '<div id="montant-resume"></div>' +
-      '<div class="field"><label for="of-photos">Photos (3 maximum)</label>' +
-      '<input class="input" type="file" id="of-photos" name="photos" accept="image/*" multiple>' +
-      '<div class="photos mt" id="photo-preview"></div><div class="help">' + (API_AVAILABLE ? "Les photos seront jointes à la demande dans une prochaine étape." : "Aperçu uniquement dans la version test : les photos restent sur votre appareil.") + '</div></div>' +
-      '<p class="err" id="order-err" hidden></p>' +
-      '<button class="btn btn-red" type="submit">Envoyer ma demande</button>' +
-      '<p class="hint center">L’artisan confirmera sa disponibilité (réponse visée sous 24 h).</p>' +
-      "</form>";
+  function showSuccessDialog(orderId) {
+    $("#modal-root").innerHTML =
+      '<div class="dialog-backdrop"><div class="dialog" role="alertdialog" aria-modal="true">' +
+      '<div class="d-title">' + mi("check_circle", 32, "#27AE60") + "<span>Demande envoyée !</span></div>" +
+      '<div class="d-body"><div class="bold">Votre demande a été envoyée à l\'artisan.</div>' +
+      '<div style="height:12px"></div>' +
+      '<div style="display:flex;gap:8px;align-items:center">' + mi("schedule", 20, "#757575") +
+      "<span>L'artisan confirmera sa disponibilité.</span></div></div>" +
+      '<div class="d-actions"><button type="button" class="d-ok" data-action="success-ok" data-id="' + esc(orderId) + '">OK</button></div>' +
+      "</div></div>";
   }
 
-  function orderCard(o) {
+  /* ---------- Mes commandes (CommandesHistoryScreen) ---------- */
+  var ordersFilter = "Toutes";
+  function cmdCard(o) {
     var a = artisanById(o.artisanId);
-    var name = a ? a.nom : "Artisan";
-    var job = a ? a.metier : "";
-    return '<a class="card list-item" href="#/commande/' + o.id + '" style="text-decoration:none;color:inherit">' +
-      '<div class="row"><div class="grow">' +
-      '<p class="art-name">' + esc(o.titre || name) + "</p>" +
-      '<p class="art-job">' + esc(name) + (job ? " · " + esc(job) : "") + "</p>" +
-      '<p class="art-meta">📍 ' + esc(o.ville) + " · " + esc(o.quartier) + " · " + fmtDate(o.date) + " à " + esc(o.heure || "") + "</p>" +
-      "</div><div style=\"text-align:right\">" + statusChip(o.statut) +
-      (o.montant ? '<p style="margin:6px 0 0"><strong>' + fmtFCFA(o.montant) + "</strong></p>" : "") +
-      "</div></div></a>";
+    var job = o.metier || (a ? a.metier : "");
+    var footRight = "";
+    if (["acceptee", "en_cours", "terminee"].indexOf(o.statut) > -1 && !o.noteClient) {
+      footRight = '<button type="button" class="btn green small" data-action="order-finish" data-id="' + esc(o.id) + '">Travail terminé</button>';
+    } else if ((o.statut === "validee" || o.paiementStatut === "debloque") && !o.noteClient) {
+      footRight = '<button type="button" class="linkbtn" data-action="go-rate" data-id="' + esc(o.id) + '">Noter l\'artisan</button>';
+    }
+    var amt = Number(o.montant) > 0
+      ? '<span class="cmd-amt">' + fmtFCFA(o.montant) + "</span>"
+      : '<span class="cmd-amt warn">Prix à convenir avec l\'artisan</span>';
+    return '<div class="cmd-card" data-action="open-order" data-id="' + esc(o.id) + '" role="link" tabindex="0">' +
+      '<div class="cmd-top"><span class="cmd-job ellipsis">' + esc(job) + "</span>" +
+      '<span class="status-chip noround" style="background:' + statusInfo(o.statut)[1] + '1A;color:' + statusInfo(o.statut)[1] + '">' + esc(statusInfo(o.statut)[0]) + "</span></div>" +
+      '<div class="cmd-desc">' + esc(o.description || "") + "</div>" +
+      '<div class="cmd-row">' + mi("location_on", 16, "#757575") + "<span>" + esc(o.ville || "") + " - " + esc(o.quartier || "") + "</span></div>" +
+      '<div class="cmd-row tight">' + mi("calendar_today", 16, "#757575") +
+        "<span>" + fmtDateCourt(o.date) + (o.heure ? " à " + esc(o.heure) : "") + "</span></div>" +
+      '<div class="cmd-foot">' + amt + footRight + "</div></div>";
   }
-
-  var ordersFilter = "tous";
-  function viewOrders() {
-    var filters = [["tous", "Toutes"], ["en_attente", "En attente"], ["en_cours", "En cours"], ["terminees", "Terminées"], ["annulee", "Annulées"]];
-    var tabs = filters.map(function (f) {
-      return '<button type="button" class="ftab' + (ordersFilter === f[0] ? " active" : "") + '" data-action="orders-filter" data-val="' + f[0] + '">' + f[1] + "</button>";
-    }).join("");
-    var list = state.orders.filter(function (o) {
-      if (ordersFilter === "tous") return true;
-      if (ordersFilter === "terminees") return o.statut === "terminee" || o.statut === "validee";
-      if (ordersFilter === "en_cours") return ["acceptee", "en_cours", "diagnostic_en_cours", "devis_envoye", "devis_accepte"].indexOf(o.statut) > -1;
-      return o.statut === ordersFilter;
+  function filteredOrders() {
+    return state.orders.filter(function (o) {
+      if (ordersFilter === "En cours") {
+        return ["en_attente", "diagnostic_demande", "devis_envoye", "devis_accepte", "acceptee", "en_cours"].indexOf(o.statut) > -1;
+      }
+      if (ordersFilter === "Terminées") return ["terminee", "validee"].indexOf(o.statut) > -1;
+      if (ordersFilter === "Annulées") return ["annulee", "devis_refuse", "refusee"].indexOf(o.statut) > -1;
+      return true;
     });
-    var body = list.length ? list.map(orderCard).join("")
-      : emptyState("▤", "Aucune commande ici", "Vos demandes envoyées aux artisans apparaîtront ici.", "#/recherche", "Trouver un artisan");
-    return topbar("Mes commandes", "#/home") +
-      '<div class="section" style="padding-bottom:0"><div class="tabs-scroll" style="padding:0 0 4px;margin:0 -18px;padding-left:18px;padding-right:18px">' + tabs + "</div></div>" +
-      '<div class="section">' + body + "</div>";
   }
-
-  function orderStage(o) {
-    var map = { en_attente: 0, acceptee: 1, diagnostic_demande: 1, diagnostic_paye: 2, diagnostic_en_cours: 2, diagnostic_valide: 2, devis_envoye: 2, devis_accepte: 3, devis_post_diagnostic_envoye: 3, en_cours: 3, terminee: 4, validee: 5 };
-    return (o.statut in map) ? map[o.statut] : 0;
-  }
-
-  function viewOrder(id) {
-    var o = null;
-    state.orders.forEach(function (x) { if (x.id === id) o = x; });
-    if (!o) return topbar("Commande", "#/commandes") + emptyState("😕", "Commande introuvable", "Elle a peut-être été supprimée de cet appareil.", "#/commandes", "Mes commandes");
-    var a = artisanById(o.artisanId);
-    var stage = orderStage(o);
-    var steps = ["Demande envoyée", "Acceptée par l’artisan", "Diagnostic / devis", "Prestation en cours", "Terminée", "Validée"];
-    var timeline = steps.map(function (s, i) {
-      var cls = i < stage ? "done" : (i === stage ? "now" : "");
-      var mark = i < stage ? "✓" : (i + 1);
-      return '<li class="' + cls + '"><span class="dot">' + mark + "</span><span>" + s + "</span></li>";
+  function viewOrders() {
+    var chips = ["Toutes", "En cours", "Terminées", "Annulées"].map(function (f) {
+      return '<button type="button" class="filchip' + (ordersFilter === f ? " selected" : "") + '" data-action="orders-filter" data-val="' + esc(f) + '">' + esc(f) + "</button>";
     }).join("");
-    var cancelled = o.statut === "annulee" || o.statut === "refusee";
+    var list = filteredOrders();
+    var body = list.length
+      ? '<div class="pad16">' + list.map(cmdCard).join("") + "</div>"
+      : emptyCenter("inbox", "Aucune commande", "Vos commandes apparaîtront ici", "", true);
+    return appBarBack("Mes commandes", "#/home") +
+      '<div style="display:flex;flex-direction:column;flex:1;min-height:0">' +
+      '<div class="filter-bar">' + chips + "</div>" +
+      '<div class="scr">' + body + "</div></div>";
+  }
 
-    var sim = "";
-    if (!API_AVAILABLE && !cancelled && o.statut !== "validee") {
-      sim = '<div class="sim-box"><strong>🧪 Simulation (version test)</strong>' +
-        '<p class="small muted" style="margin:6px 0 10px">Sur un vrai téléphone, ces étapes viennent de l’artisan. Ici, avancez vous-même pour tester tout le parcours :</p><div class="btn-row">' +
-        (o.statut === "en_attente" ? '<button type="button" class="btn btn-blue" data-action="sim-status" data-val="acceptee">Artisan accepte</button>' : "") +
-        ((o.statut === "acceptee" || o.statut === "en_cours") ? '<button type="button" class="btn btn-blue" data-action="sim-status" data-val="terminee">Prestation terminée</button>' : "") +
-        "</div></div>";
+  /* ---------- Détail d'une commande (vue client) ---------- */
+  function findOrder(id) {
+    for (var i = 0; i < state.orders.length; i++) if (state.orders[i].id === id) return state.orders[i];
+    return null;
+  }
+  function viewOrder(id) {
+    var o = findOrder(id);
+    if (!o) {
+      return appBarBack("Détails de la commande", "#/commandes") +
+        '<div class="scr">' + emptyCenter("assignment", "Commande introuvable", "Cette commande est introuvable.") + "</div>";
     }
-
-    var rating = "";
-    if (o.statut === "terminee" || o.statut === "validee") {
-      var cur = o.noteClient || 0;
-      var stars = [1, 2, 3, 4, 5].map(function (n) {
-        return '<button type="button" data-action="rate" data-val="' + n + '" aria-label="' + n + ' étoile(s)" class="' + (n <= cur ? "on" : "") + '">★</button>';
-      }).join("");
-      rating = '<div class="card"><h2 style="font-size:17px;margin:0 0 6px">Noter l’artisan</h2>' +
-        '<div class="rate-stars" id="rate-stars">' + stars + "</div>" +
-        '<div class="field mt"><label for="rate-comment">Votre avis</label>' +
-        '<textarea class="input" id="rate-comment" placeholder="Comment s’est passé la prestation ?">' + esc(o.commentaireClient || "") + "</textarea></div>" +
-        (o.noteClient ? '<p class="chip ok">✔ Avis enregistré (' + o.noteClient + "/5)</p>" : "") +
-        ' <button type="button" class="btn btn-blue mt" data-action="rate-save">Envoyer mon avis</button></div>';
+    var a = artisanById(o.artisanId);
+    var diag = o.typeCommande === "diagnostic_requis"
+      ? '<div style="background:#1A3C6E;padding:10px 16px;display:flex;align-items:center;justify-content:center;gap:8px;flex:none">' +
+        mi("search", 18, "#fff") + '<span style="color:#fff;font-weight:700;font-size:14px;letter-spacing:1.2px">DIAGNOSTIC</span></div>' : "";
+    var photos = "";
+    if (o.photos && o.photos.length) {
+      photos = '<div class="gap16"></div><section class="white-block"><h2 class="h3">Photos du problème</h2>' +
+        '<div class="photo-thumbs">' + o.photos.map(function (p) {
+          return '<div class="photo-thumb" style="display:grid;place-items:center;background:#F5F5F5">' + mi("image", 28, "#BDBDBD") + "</div>";
+        }).join("") + "</div></section>";
     }
-
-    return topbar("Détail de la commande", "#/commandes") +
-      '<div class="section">' +
-      '<div class="card center"><p style="margin:0 0 6px">' + statusChip(o.statut) + "</p>" +
-      "<h2 style=\"font-size:19px;margin:0 0 4px\">" + esc(o.titre) + "</h2>" +
-      '<p class="muted" style="margin:0">' + esc(a ? a.nom : "") + (a ? " · " + esc(a.metier) : "") + "</p></div>" +
-      (cancelled ? "" : '<div class="card"><h2 style="font-size:17px;margin:0 0 6px">Suivi</h2><ul class="timeline">' + timeline + "</ul></div>") +
-      '<div class="card"><div class="kv"><span class="k">Type</span><span class="v">' + (o.typeCommande === "diagnostic_requis" ? "Diagnostic requis" : "Panne connue") + "</span></div>" +
-      '<div class="kv"><span class="k">Ville / Quartier</span><span class="v">' + esc(o.ville) + " · " + esc(o.quartier) + "</span></div>" +
-      (o.adresse ? '<div class="kv"><span class="k">Adresse</span><span class="v">' + esc(o.adresse) + "</span></div>" : "") +
-      '<div class="kv"><span class="k">Date souhaitée</span><span class="v">' + fmtDate(o.date) + " à " + esc(o.heure || "") + "</span></div>" +
-      '<div class="kv"><span class="k">Envoyée le</span><span class="v">' + fmtDate(o.createdAt) + "</span></div>" +
-      (o.photos && o.photos.length ? '<div class="kv"><span class="k">Photos jointes</span><span class="v">' + o.photos.length + "</span></div>" : "") +
+    var waitBand = o.statut === "en_attente"
+      ? '<div style="height:16px"></div><div class="wait-note">' + mi("schedule", 24, "#F39C12") +
+        "<span>En attente de la confirmation de l’artisan</span></div>" : "";
+    var actions = "";
+    if (API_AVAILABLE && Number(o.montant) > 0 && o.paiementStatut === "en_attente") {
+      actions += '<button type="button" class="btn red" data-action="pay-fedapay" data-id="' + esc(o.id) + '">' + mi("payments", 20, "#fff") + "Payer avec FedaPay (bloqué en sécurité)</button>";
+    }
+    if (["acceptee", "en_cours", "terminee"].indexOf(o.statut) > -1 && !o.noteClient) {
+      actions += '<button type="button" class="btn green" data-action="order-finish" data-id="' + esc(o.id) + '">Travail terminé</button>';
+    }
+    if ((o.statut === "validee" || o.paiementStatut === "debloque") && !o.noteClient) {
+      actions += '<a class="btn outline" href="#/rate/' + encodeURIComponent(o.id) + '">Noter l\'artisan</a>';
+    }
+    if (o.noteClient) {
+      actions += '<div class="center body-m" style="color:#27AE60;font-weight:600">' + mi("check_circle", 18, "#27AE60") +
+        " Avis enregistré (" + o.noteClient + "/5)" + (o.commentaireClient ? " — « " + esc(o.commentaireClient) + " »" : "") + "</div>";
+    }
+    actions += '<div style="display:flex;gap:12px">' +
+      (a && a.tel ? '<a class="btn light" style="flex:1" href="tel:' + esc(String(a.tel).replace(/\s/g, "")) + '">' + mi("phone", 20, "#1A3C6E") + "Appeler</a>" : "") +
+      '<a class="btn light" style="flex:1" href="#/chat/' + encodeURIComponent(o.artisanId) + '">' + mi("chat_bubble_outline", 20, "#1A3C6E") + "Message</a></div>";
+    if (!isTerminal(o)) {
+      actions += '<button type="button" class="btn outline-red" data-action="cancel-order" data-id="' + esc(o.id) + '">Annuler la commande</button>';
+    }
+    return "<div style=\"display:flex;flex-direction:column;flex:1;min-height:0\">" +
+      appBarBack("Détails de la commande", "#/commandes") + diag +
+      '<div class="scr">' +
+      '<section class="white-block">' +
+        '<div style="display:flex;align-items:center;gap:16px">' + (a ? avatar60(a) : "") +
+          '<div style="flex:1;min-width:0"><div class="body-l" style="font-weight:600">' + esc(a ? (a.nom || "Artisan") : "Artisan") + "</div>" +
+          '<div class="body-m" style="color:#1A3C6E;margin-top:4px">' + esc(o.metier || (a ? a.metier : "")) + "</div></div>" +
+          statusChip(o.statut) + "</div>" + waitBand +
+      "</section>" +
+      '<div class="gap16"></div>' +
+      '<section class="white-block"><h2 class="h3">Détails de la prestation</h2><div style="height:12px"></div>' +
+        '<div class="kv-row"><span class="k">Statut</span><span class="v">' + esc(statusInfo(o.statut)[0]) + "</span></div>" +
+        '<div class="kv-row"><span class="k">Type</span><span class="v">' + (o.typeCommande === "diagnostic_requis" ? "Diagnostic requis" : "Panne connue") + "</span></div>" +
+        '<div class="kv-row"><span class="k">Localisation</span><span class="v">' + esc(o.ville || "") + " - " + esc(o.quartier || "") + "</span></div>" +
+        (o.adresse ? '<div class="kv-row"><span class="k">Adresse</span><span class="v">' + esc(o.adresse) + "</span></div>" : "") +
+        '<div class="kv-row"><span class="k">Intervention</span><span class="v">' + fmtDateCourt(o.date) + (o.heure ? " à " + esc(o.heure) : "") + "</span></div>" +
+        '<div class="kv-row"><span class="k">Envoyée le</span><span class="v">' + fmtDateLong(o.createdAt) + "</span></div>" +
+      "</section>" +
+      '<div class="gap16"></div>' +
+      '<section class="white-block"><h2 class="h3">Description</h2>' +
+        '<p class="body-m" style="color:#757575;line-height:1.5;margin-top:12px">' + esc(o.description || "") + "</p></section>" +
+      photos +
+      (Number(o.montant) > 0
+        ? '<div class="gap16"></div><section class="white-block"><h2 class="h3">Montants</h2><div style="height:12px"></div>' +
+          '<div class="kv-row"><span class="k">Montant total</span><span class="v" style="color:#1A3C6E;font-weight:700">' + fmtFCFA(o.montant) + "</span></div>" +
+          '<div class="kv-row"><span class="k">Paiement</span><span class="v">' + esc(PAIEMENT_LABELS[o.paiementStatut] || o.paiementStatut || "En attente") + "</span></div></section>"
+        : "") +
+      '<div style="height:24px"></div>' +
       "</div>" +
-      '<div class="card"><h2 style="font-size:17px;margin:0 0 6px">Description</h2><p style="margin:0">' + esc(o.description) + "</p></div>" +
-      (o.montant ? '<div class="card"><h2 style="font-size:17px;margin:0 0 6px">Montants</h2>' +
-        '<div class="kv"><span class="k">Montant de la prestation</span><span class="v">' + fmtFCFA(o.montant) + "</span></div>" +
-        '<div class="kv"><span class="k">Commission Mon Artisan (10 %)</span><span class="v">' + fmtFCFA(o.commission || o.montant * COMMISSION_RATE) + "</span></div>" +
-        '<div class="kv"><span class="k">Revenu de l’artisan</span><span class="v">' + fmtFCFA(o.montantArtisan || o.montant * (1 - COMMISSION_RATE)) + "</span></div>" +
-        '<div class="kv"><span class="k">Paiement</span><span class="v">' + esc(PAIEMENT_LABELS[o.paiementStatut] || o.paiementStatut) + "</span></div>" +
-        '<p class="hint small">En production, le paiement est bloqué en sécurité (séquestre) puis libéré à l’artisan après votre validation, au plus tard sous 7 jours.</p></div>' : "") +
-      sim +
-      (API_AVAILABLE && o.montant ? '<button type="button" class="btn btn-red" data-action="pay-fedapay" data-id="' + o.id + '" style="margin:12px 0">💳 Payer avec FedaPay (paiement bloqué en sécurité)</button>' : "") +
-      '<div class="btn-row mt"><a class="btn btn-blue" href="#/chat/' + o.artisanId + '">✉ Message</a>' +
-      (a ? '<a class="btn btn-outline" href="tel:' + esc(a.tel.replace(/\s/g, "")) + '">📞 Appeler</a>' : "") + "</div>" +
-      rating +
-      (!cancelled && o.statut !== "validee" ? '<button type="button" class="btn btn-ghost" data-action="cancel-order" style="color:var(--red)">Annuler cette commande</button>' : "") +
-      "</div>";
+      '<div class="detail-actions">' + actions + "</div></div>";
   }
 
-  function viewOrderSuccess(id) {
-    var o = null;
-    state.orders.forEach(function (x) { if (x.id === id) o = x; });
-    if (!o) return topbar("Demande envoyée", "#/home") + emptyState("😕", "Commande introuvable", "", "#/home", "Retour à l’accueil");
-    return topbar("Demande envoyée", "#/home") +
-      '<div class="section"><div class="card center" style="padding:28px 18px">' +
-      '<div style="font-size:54px">✅</div><h2 style="margin:8px 0 4px">Demande envoyée !</h2>' +
-      '<p class="muted" style="margin:0">L’artisan confirmera sa disponibilité.</p></div>' +
-      '<div class="card"><div class="kv"><span class="k">Artisan</span><span class="v">' + esc((artisanById(o.artisanId) || {}).nom || "") + "</span></div>" +
-      '<div class="kv"><span class="k">Titre</span><span class="v">' + esc(o.titre) + "</span></div>" +
-      '<div class="kv"><span class="k">Statut</span><span class="v">' + statusChip(o.statut) + "</span></div></div>" +
-      '<a class="btn btn-blue" href="#/commande/' + o.id + '">Voir ma commande</a>' +
-      '<div style="height:10px"></div><a class="btn btn-outline" href="#/chat/' + o.artisanId + '">✉ Écrire à l’artisan</a>' +
-      '<p class="hint center mt">' + (API_AVAILABLE ? "Votre demande est enregistrée dans la base Mon Artisan." : "Version test : la demande reste sur cet appareil, aucun artisan réel n’est contacté.") + "</p></div>";
+  /* ---------- Noter l'artisan (RateArtisanScreen) ---------- */
+  var RATE_TEXTS = { 1: "Très insatisfait", 2: "Insatisfait", 3: "Moyen", 4: "Satisfait", 5: "Très satisfait" };
+  function viewRate(orderId) {
+    var o = findOrder(orderId);
+    var a = o ? artisanById(o.artisanId) : null;
+    var name = a ? (a.nom || "Artisan") : "Artisan";
+    var stars = [1, 2, 3, 4, 5].map(function (n) {
+      return '<button type="button" class="rate-star" data-action="rate-pick" data-val="' + n + '" aria-label="' + n + ' étoile(s)">' +
+        '<span class="mi" style="font-size:48px">star_border</span></button>';
+    }).join("");
+    return appBarBack("Noter l'artisan", "#/commande/" + encodeURIComponent(orderId)) +
+      '<div class="scr"><div class="pad24" style="display:flex;flex-direction:column;align-items:center">' +
+      '<div style="height:24px"></div>' +
+      '<div class="avatar-80">' + mi("person", 40, "#1A3C6E") + "</div>" +
+      '<h1 class="h2" style="margin-top:16px;text-align:center">' + esc(name) + "</h1>" +
+      '<p class="body-m center" style="margin-top:8px">Comment évaluez-vous cette prestation ?</p>' +
+      '<div style="height:32px"></div>' +
+      '<div id="rate-stars" style="display:flex;justify-content:center">' + stars + "</div>" +
+      '<div id="rate-label" style="height:24px;margin-top:16px;font-size:16px;font-weight:600;color:#1A3C6E"></div>' +
+      '<div style="height:8px"></div>' +
+      '<form id="rate-form" data-order="' + esc(orderId) + '" style="width:100%" novalidate>' +
+        '<section class="white-block" style="border-radius:12px;box-shadow:0 2px 8px rgba(0,0,0,.08);padding:16px;text-align:left">' +
+          '<div class="body-m" style="font-weight:600;color:#1C1C1E;margin-bottom:12px">Commentaire (optionnel)</div>' +
+          '<textarea class="input" name="commentaire" rows="5" maxlength="500" placeholder="Partagez votre expérience..."></textarea>' +
+        "</section>" +
+        '<div style="height:32px"></div>' +
+        '<button class="btn" type="submit">Publier mon avis</button>' +
+        '<div style="height:12px"></div>' +
+        '<a class="btn" href="#/commandes" style="background:#fff;color:#1A3C6E;border:2px solid #1A3C6E;box-shadow:none">Passer, merci</a>' +
+      "</form></div></div>";
   }
 
+  /* ---------- Dialogues (AlertDialog Flutter) ---------- */
+  function openDialog(html) { $("#modal-root").innerHTML = '<div class="dialog-backdrop">' + html + "</div>"; }
+  function closeDialog() { $("#modal-root").innerHTML = ""; }
+  function alertDialog(title, bodyHTML, actionsHTML, iconName) {
+    return '<div class="dialog" role="alertdialog" aria-modal="true">' +
+      '<div class="d-title">' + (iconName ? mi(iconName, 32, "#27AE60") : "") + "<span>" + esc(title) + "</span></div>" +
+      '<div class="d-body">' + bodyHTML + "</div>" +
+      '<div class="d-actions">' + actionsHTML + "</div></div>";
+  }
+  function confirmDialog(title, bodyText, cancelLabel, okLabel, okAction, okId, danger) {
+    openDialog(alertDialog(title, "<p style=\"margin:0\">" + esc(bodyText) + "</p>",
+      '<button type="button" class="d-cancel" data-action="close-dialog">' + esc(cancelLabel) + "</button>" +
+      '<button type="button" class="' + (danger ? "d-danger" : "d-ok") + '" data-action="' + okAction + '"' +
+      (okId ? ' data-id="' + esc(okId) + '"' : "") + ">" + esc(okLabel) + "</button>"));
+  }
+
+  /* ---------- Conversations (Messagerie) & Chat ---------- */
+  function ensureChat(a) {
+    if (!state.chats[a.id]) state.chats[a.id] = { messages: [], unread: 0 };
+    return state.chats[a.id];
+  }
+  function chatListSorted() {
+    return Object.keys(state.chats).map(function (aid) {
+      var a = artisanById(aid); if (!a) return null;
+      var msgs = state.chats[aid].messages || [];
+      var last = msgs[msgs.length - 1] || { text: "", ts: null };
+      return { a: a, last: last, unread: state.chats[aid].unread || 0 };
+    }).filter(Boolean).sort(function (x, y) {
+      return new Date(y.last.ts || 0) - new Date(x.last.ts || 0);
+    });
+  }
+  function viewConversations() {
+    var actions = '<button type="button" class="iconbtn" data-action="refresh-conv" aria-label="Actualiser">' + mi("refresh") + "</button>";
+    var list = chatListSorted();
+    var body;
+    if (!list.length) {
+      body = emptyCenter("chat_bubble_outline", "Aucune conversation", "Vos conversations apparaîtront ici", "", true);
+    } else {
+      body = '<div class="pad16">' + list.map(function (it) {
+        return '<a class="conv-card" data-action="conv-longpress" href="#/chat/' + encodeURIComponent(it.a.id) + '">' +
+          '<span class="ava50">' + mi("person", 28, "#1A3C6E") + "</span>" +
+          '<span style="flex:1;min-width:0">' +
+            '<span style="display:flex;align-items:center;gap:8px"><span class="conv-name" style="flex:1">' + esc(it.a.nom || "Artisan") + "</span>" +
+            '<span class="conv-time">' + fmtRelative(it.last.ts) + "</span></span>" +
+            '<span class="conv-last' + (it.unread > 0 ? " unread" : "") + '" style="display:block">' + esc(it.last.text || "Aucun message") + "</span>" +
+          "</span>" +
+          (it.unread > 0 ? '<span class="unread-badge">' + (it.unread > 99 ? "99+" : it.unread) + "</span>" : "") +
+          "</a>";
+      }).join("") + "</div>";
+    }
+    return appBarBack("Messagerie", "BACK", actions) + '<div class="scr">' + body + "</div>";
+  }
+  var AUTO_REPLIES = [
+    "Bonjour, merci pour votre message. Je suis disponible, dites-moi exactement ce qu'il vous faut.",
+    "Bonjour ! Je peux passer voir ça. Envoyez-moi quelques détails (et des photos si vous pouvez).",
+    "Merci pour votre message, je vous confirme rapidement après vérification de ma disponibilité.",
+    "Bien reçu ! Je vous propose un devis dès que j'ai vu le travail à réaliser."
+  ];
+  function artisanAutoReply(a) {
+    var chat = ensureChat(a);
+    var txt = AUTO_REPLIES[(a.id + state.chats[a.id].messages.length).length % AUTO_REPLIES.length];
+    chat.messages.push({ from: "artisan", text: txt, ts: nowISO() });
+    var onChat = location.hash === "#/chat/" + a.id;
+    if (!onChat) {
+      chat.unread = (chat.unread || 0) + 1;
+      addNotif("Nouveau message", txt, "#/chat/" + a.id, "chat_bubble_outline");
+    }
+    saveState();
+    if (onChat) render();
+  }
+  function viewChat(id) {
+    var a = artisanById(id);
+    if (!a) return appBarBack("Chat", "#/conversations") + '<div class="scr">' + emptyCenter("person", "Artisan introuvable") + "</div>";
+    var chat = ensureChat(a);
+    if (chat.unread) { chat.unread = 0; saveState(); }
+    var msgs = chat.messages;
+    var listHTML;
+    if (!msgs.length) {
+      listHTML = '<div class="center-empty" style="min-height:100%">' + mi("chat_bubble_outline", 64, "#BDBDBD") +
+        "<h3>Aucun message</h3><p>Envoyez votre premier message à " + esc(a.nom || "l'artisan") + "</p></div>";
+    } else {
+      listHTML = msgs.map(function (m) {
+        if (m.from === "sys") return '<div class="bubble sys">' + esc(m.text) + "</div>";
+        var mine = m.from === "me";
+        return '<div class="bubble ' + (mine ? "me" : "them") + '">' + esc(m.text) +
+          '<span class="bt">' + fmtHeure(m.ts) + "</span></div>";
+      }).join("");
+    }
+    var titleHTML = '<span style="display:flex;align-items:center;gap:12px;min-width:0">' +
+      '<span style="width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,.2);display:grid;place-items:center;flex:none">' + mi("person", 20, "#fff") + "</span>" +
+      '<span style="font-size:16px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(a.nom || "Artisan") + "</span></span>";
+    var actions = '<button type="button" class="iconbtn" data-action="report-open" data-id="' + esc(a.id) + '" aria-label="Signaler un problème">' + mi("report_problem", 24, "#fff") + "</button>";
+    return "<div style=\"display:flex;flex-direction:column;flex:1;min-height:0\">" +
+      '<div class="appbar"><a class="iconbtn ab-back" href="#/conversations" aria-label="Retour">' + mi("arrow_back") + "</a>" +
+      '<div class="ab-title" style="text-align:left;padding-right:8px">' + titleHTML + "</div>" +
+      '<div class="ab-actions">' + actions + "</div></div>" +
+      '<div class="chat-scroll" id="chat-scroll">' + listHTML + "</div>" +
+      '<form class="chat-inputbar" id="chat-form" data-artisan="' + esc(a.id) + '">' +
+        '<span class="fieldwrap"><input name="text" type="text" placeholder="Écrivez un message..." aria-label="Écrivez un message..." autocomplete="off"></span>' +
+        '<button type="submit" class="chat-send" aria-label="Envoyer">' + mi("send", 22, "#fff") + "</button>" +
+      "</form></div>";
+  }
+  function openReportDialog(aid) {
+    var a = artisanById(aid);
+    openDialog(
+      '<div class="dialog" role="alertdialog" aria-modal="true">' +
+      '<div class="d-title"><span>Signaler un problème</span></div>' +
+      '<form id="report-form" data-artisan="' + esc(aid) + '"><div class="d-body">' +
+      "<p style=\"margin:0 0 12px\">Signaler un problème avec " + esc(a ? a.nom : "cet artisan") + " ? Décrivez le souci, notre équipe vous recontactera.</p>" +
+      '<textarea class="input" name="details" rows="4" placeholder="Détails du problème..."></textarea>' +
+      '<div class="ferr" id="report-err" hidden></div></div>' +
+      '<div class="d-actions"><button type="button" class="d-cancel" data-action="close-dialog">Annuler</button>' +
+      '<button type="submit" class="d-ok">Envoyer</button></div></form></div>'
+    );
+  }
+
+  /* ---------- Notifications ---------- */
+  function viewNotifications() {
+    var actions = "";
+    if (state.notifications.some(function (n) { return !n.read; })) {
+      actions += '<button type="button" class="iconbtn" data-action="notif-read-all" aria-label="Tout marquer lu" title="Tout marquer lu">' + mi("done_all") + "</button>";
+    }
+    if (state.notifications.length) {
+      actions += '<button type="button" class="iconbtn" data-action="notif-delete-all-open" aria-label="Tout supprimer" title="Tout supprimer">' + mi("delete_sweep") + "</button>";
+    }
+    var body;
+    if (!state.notifications.length) {
+      body = emptyCenter("notifications_none", "Aucune notification", "Vos notifications apparaîtront ici", "", true);
+    } else {
+      body = '<div class="pad16">' + state.notifications.map(function (n) {
+        return '<div class="notif-card' + (n.read ? "" : " unread") + '" data-action="notif-open" data-id="' + esc(n.id) + '" role="link" tabindex="0">' +
+          '<span class="notif-ico">' + mi(n.icon || "notifications_none", 22, "#1A3C6E") + "</span>" +
+          '<span style="flex:1;min-width:0"><span class="notif-title" style="display:block">' + esc(n.titre) + "</span>" +
+          '<span class="notif-msg" style="display:block">' + esc(n.message) + "</span>" +
+          '<span class="notif-time" style="display:block">' + fmtRelative(n.ts) + "</span></span>" +
+          '<button type="button" class="linkbtn grey" data-action="notif-delete" data-id="' + esc(n.id) + '" aria-label="Supprimer" style="padding:8px">' + mi("delete", 20, "#757575") + "</button>" +
+          "</div>";
+      }).join("") + "</div>";
+    }
+    return appBarBack("Notifications", "BACK", actions) + '<div class="scr">' + body + "</div>";
+  }
+
+  /* ---------- Modifier le profil ---------- */
+  function viewEditProfile() {
+    var u = state.user || { nom: "", prenom: "", telephone: "", ville: "", quartier: "" };
+    return appBarBack("Modifier le profil", "BACK") +
+      '<div class="scr"><form class="pad24" id="profile-form" novalidate>' +
+      field("Nom", '<div class="inputwrap"><input class="input" id="pf-nom" name="nom" type="text" value="' + esc(u.nom || "") + '"></div>') +
+      field("Prénom", '<div class="inputwrap"><input class="input" id="pf-prenom" name="prenom" type="text" value="' + esc(u.prenom || "") + '"></div>') +
+      field("Téléphone", '<div class="inputwrap"><input class="input" id="pf-tel" name="telephone" type="tel" value="' + esc(u.telephone || "") + '"></div>') +
+      '<h2 class="h3" style="margin:8px 0 12px">Localisation</h2>' +
+      villeQuartierFields("prof", u.ville || "", u.quartier || "", false) +
+      '<div class="ferr" id="pf-local-err" hidden></div>' +
+      '<div style="height:32px"></div>' +
+      '<button class="btn" type="submit">Enregistrer</button>' +
+      "</form></div>";
+  }
+
+  /* ---------- Paramètres (SettingsScreen) ---------- */
+  function setTile(iconName, title, sub, href, action, danger) {
+    var inner = mi(iconName, 24, danger ? "#C0392B" : "#1A3C6E") +
+      '<span style="flex:1;min-width:0"><span class="st-t" style="display:block">' + esc(title) + "</span>" +
+      '<span class="st-s" style="display:block">' + esc(sub) + "</span></span>";
+    if (href) return '<a class="set-tile' + (danger ? " danger" : "") + '" href="' + esc(href) + '">' + inner + "</a>";
+    return '<button type="button" class="set-tile' + (danger ? " danger" : "") + '" data-action="' + esc(action) + '">' + inner + "</button>";
+  }
+  function setDivider() { return '<div class="set-divider"></div>'; }
+  function viewSettings() {
+    return appBarBack("Paramètres", "BACK") +
+      '<div class="scr"><div style="padding-bottom:32px">' +
+      '<div class="set-head">Compte</div>' +
+      setTile("person_outline", "Modifier le profil", "Nom, prénom, téléphone, etc.", "#/edit-profile") +
+      setTile("lock_outline", "Changer le mot de passe", "Modifier votre mot de passe", "#/change-password") +
+      setDivider() +
+      '<div class="set-head">Notifications</div>' +
+      setTile("notifications_none", "Notifications", "Gérer vos notifications", "#/notifications") +
+      setDivider() +
+      '<div class="set-head">Confidentialité et sécurité</div>' +
+      setTile("policy", "Mentions légales", "Responsable du traitement et autorisation APDP", "#/legal/legal") +
+      setTile("privacy_tip", "Politique de confidentialité", "Voir notre politique", "#/legal/privacy") +
+      setTile("description", "Conditions d'utilisation", "Lire les conditions", "#/legal/terms") +
+      setTile("cookie", "Politique relative aux cookies", "Finalités, stockage et durées de conservation", "#/legal/cookies") +
+      setTile("manage_accounts", "Confidentialité et données personnelles", "Accès, export et exercice de vos droits", "#/privacy-data") +
+      setTile("mail_outline", "Contacter le responsable des données", "ydossou22@gmail.com", "mailto:ydossou22@gmail.com?subject=" + encodeURIComponent("Demande relative à mes données personnelles")) +
+      setDivider() +
+      '<div class="set-head">À propos</div>' +
+      setTile("info_outline", "À propos de Mon Artisan", "Version 1.0.0", null, "about-open") +
+      setTile("help_outline", "Aide et support", "Besoin d'aide ?", null, "support-toast") +
+      setDivider() +
+      setTile("logout", "Déconnexion", "Se déconnecter de l'application", null, "logout-open", true) +
+      "</div></div>";
+  }
+  function openAboutDialog() {
+    openDialog(
+      '<div class="dialog" role="dialog" aria-modal="true">' +
+      '<div class="d-title"><span>À propos de Mon Artisan</span></div>' +
+      '<div class="d-body" style="text-align:center">' +
+      '<img src="assets/images/logo_mon_artisan.png" alt="Mon Artisan" style="width:120px;max-width:60%;margin:8px auto 16px;display:block">' +
+      "<p style=\"margin:0\">Trouvez votre artisan en un clic.</p>" +
+      "<p style=\"margin:12px 0 0\">Connectez clients et artisans au Bénin.</p>" +
+      '<p class="body-s" style="margin-top:16px">Version 1.0.0</p></div>' +
+      '<div class="d-actions"><button type="button" class="d-ok" data-action="close-dialog">OK</button></div></div>'
+    );
+  }
+
+  /* ---------- Favoris (écran existant dans Flutter, hors route) ---------- */
   function viewFavorites() {
     var favs = state.favorites.map(artisanById).filter(Boolean);
-    return topbar("Mes favoris", "#/home") +
-      '<div class="section">' + (favs.length ? favs.map(artisanCard).join("")
-        : emptyState("♡", "Aucun favori pour le moment", "Touchez le cœur sur la fiche d’un artisan pour le retrouver ici.", "#/recherche", "Découvrir des artisans")) + "</div>";
+    var body = favs.length
+      ? '<div class="pad16">' + favs.map(artisanCard).join("") + "</div>"
+      : emptyCenter("favorite_border", "Aucun favori", "Ajoutez des artisans à vos favoris", "", true);
+    return appBarBack("Mes favoris", "#/home") + '<div class="scr">' + body + "</div>";
   }
 
-  function viewChats() {
-    var ids = Object.keys(state.chats);
-    if (!ids.length) {
-      return topbar("Messages", "#/home") + emptyState("✉", "Aucune conversation", "Écrivez à un artisan depuis sa fiche pour démarrer une conversation.", "#/recherche", "Trouver un artisan");
+  /* ---------- Écrans légaux (LegalInfoScreen Flutter, textes repris tels quels) ---------- */
+  var LEGAL_COMMON = [
+    ["Responsable du traitement", [
+      "HUGO SERVICES EB PLUS, représenté par son Gérant Monsieur DOSSOU Hugues Senan.",
+      "Adresse : Abomey-Calavi, Quartier Cococodji.",
+      "Téléphone : +229 01 97 33 89 31.",
+      "E-mail : ydossou22@gmail.com."
+    ]],
+    ["Autorisation APDP", [
+      "Traitement autorisé par l’Autorité de Protection des Données Personnelles (APDP) du Bénin suivant la Délibération n° 2026-677/AT/APDP/DST/SC du 21 octobre 2026 (valable 2 ans)."
+    ]]
+  ];
+  var LEGAL_DOCS = {
+    privacy: {
+      title: "Politique de confidentialité",
+      sections: LEGAL_COMMON.concat([
+        ["Données collectées", [
+          "Selon les fonctionnalités utilisées, Mon Artisan traite le nom, les prénoms, l’adresse e-mail, le téléphone, la localisation géographique, la photo de profil, les certificats professionnels (CQM), les métiers, la ville, le quartier, les données de compte, les traces nécessaires au service et le jeton technique FCM pour les notifications push.",
+          "Le code de l’application n’enregistre pas volontairement l’adresse IP ni l’identifiant matériel du terminal. Le jeton FCM est supprimé après 60 jours d’inactivité."
+        ]],
+        ["Finalités", [
+          "Les données servent à la mise en relation des clients et artisans, à la gestion des comptes, à la vérification d’identité, à l’amélioration du service et de l’expérience utilisateur.",
+          "Les profils artisans disponibles peuvent aussi apparaître dans les résultats du site public avec le nom, la photo de profil, le métier, la ville et le quartier, l’expérience, les avis et le statut de vérification. Le site ne publie pas le téléphone, l’e-mail, la position GPS précise ni les données financières de l’artisan.",
+          "Les données ne sont pas vendues ni utilisées à des fins commerciales par des tiers, et ne sont pas interconnectées avec d’autres fichiers. Google/Firebase et Cloudinary traitent les données nécessaires à l’hébergement et aux médias. Lorsqu’un artisan lance une recharge de prestations, son identifiant de compte, son e-mail et son téléphone sont transmis à FedaPay pour traiter cette opération."
+        ]],
+        ["Transfert international", [
+          "Les données principales sont hébergées sur l’infrastructure Cloud de Google LLC (États-Unis) ; les médias sont stockés par Cloudinary. Pour une recharge de prestations uniquement, les coordonnées nécessaires à l’opération sont communiquées à FedaPay. Le consentement au transfert Google et au traitement des médias Cloudinary est recueilli à l’inscription."
+        ]],
+        ["Conservation", [
+          "Après 180 jours d’inactivité, l’accès au compte est suspendu et une revue administrative est ouverte. Si l’administration choisit la pseudonymisation, les données personnelles actives sont retirées ou remplacées et une copie de restauration protégée est conservée pendant 60 jours. Le titulaire peut demander une restauration pendant cette période; l’administration décide de la réactivation. Une demande déposée avant l’échéance ouvre un délai de traitement administratif de 7 jours. Les médias Cloudinary sont supprimés lors de la pseudonymisation et ne sont pas restaurés. À l’expiration, la copie et le compte Firebase Authentication sont supprimés définitivement. Un verrou technique limité à l’identifiant du compte est conservé au maximum deux heures pour l’expiration des jetons de connexion. Tant que la copie de restauration existe, le traitement est réversible et ne constitue pas une anonymisation irréversible. Les cookies de session web expirent à la fermeture de la session."
+        ]],
+        ["Vos droits et contact", [
+          "Vous pouvez demander l’accès, la rectification, la portabilité, l’opposition ou la suppression de vos données en écrivant à ydossou22@gmail.com ou en utilisant la section « Confidentialité et données personnelles » dans les paramètres."
+        ]]
+      ])
+    },
+    terms: {
+      title: "Conditions générales d’utilisation",
+      sections: LEGAL_COMMON.concat([
+        ["Objet du service", [
+          "Mon Artisan facilite la mise en relation entre les clients et les artisans. Les utilisateurs s’engagent à fournir des informations exactes, à respecter les autres utilisateurs et à utiliser la plateforme conformément aux lois applicables.",
+          "Les échanges et accords conclus entre utilisateurs restent sous leur responsabilité. La plateforme n’est pas partie à ces accords."
+        ]],
+        ["Compte utilisateur", [
+          "Chaque utilisateur est responsable de la confidentialité de ses identifiants. Il peut demander l’accès, la rectification, l’export ou la suppression de ses données depuis les paramètres ou en écrivant à ydossou22@gmail.com."
+        ]],
+        ["Données personnelles", [
+          "Les modalités de collecte et de traitement des données sont décrites dans la Politique de confidentialité accessible depuis les paramètres de l’application."
+        ]]
+      ])
+    },
+    cookies: {
+      title: "Politique relative aux cookies",
+      sections: [
+        ["Résumé des durées", [
+          "Choix relatif aux technologies facultatives sur le Web : 60 jours maximum dans le stockage local.",
+          "Session Firebase Web : durée de la session du navigateur.",
+          "Horodatage de dernière activité et jeton FCM de notification : supprimés après 60 jours d’inactivité. Une échéance de revue administrative est conservée pour le suivi à J+180."
+        ]],
+        ["Application mobile", [
+          "L’application mobile ne dépose pas de cookies web. Elle utilise le stockage local nécessaire à son fonctionnement, notamment pour mémoriser certains choix d’utilisation."
+        ]],
+        ["Version Web : session et cookies", [
+          "Firebase Authentication utilise le stockage de session du navigateur pour maintenir et sécuriser la connexion. La session est configurée pour la durée de la session du navigateur.",
+          "Aucun cookie publicitaire ni outil analytique tiers n’est configuré dans l’application."
+        ]],
+        ["Préférence de la bannière", [
+          "Votre choix d’accepter ou de refuser les technologies facultatives est conservé dans le stockage local du navigateur pendant 60 jours maximum. Cette préférence n’est pas un cookie.",
+          "Aucun cookie publicitaire ni outil analytique tiers n’est actuellement configuré. Les traitements nécessaires à l’authentification, à la sécurité et au fonctionnement du service restent actifs quel que soit ce choix."
+        ]],
+        ["Traces de connexion et d’activité", [
+          "Le profil contient l’horodatage précis de dernière activité (lastActiveAt), mis à jour lors de la connexion et de certaines interactions, ainsi qu’un jeton FCM nécessaire aux notifications push lorsque cette fonctionnalité est activée. Une tâche quotidienne supprime ces deux valeurs après 60 jours d’inactivité. Le code de l’application n’enregistre volontairement ni adresse IP ni user-agent dans ce profil.",
+          "À 165 jours d’inactivité, un avertissement est envoyé lorsque les notifications non essentielles sont autorisées. À 180 jours, l’accès est suspendu et une décision administrative est demandée. Si l’administration pseudonymise le compte, une copie de restauration protégée est conservée pendant 60 jours : une restauration reste possible durant ce délai. Une demande déposée avant l’échéance ouvre un délai de traitement administratif de 7 jours. Les médias Cloudinary sont supprimés dès la pseudonymisation et ne sont pas restaurés. À l’expiration, le compte, les données personnelles sauvegardées et la copie sont supprimés définitivement. Un verrou technique limité à l’identifiant du compte est conservé au maximum deux heures pour l’expiration des jetons de connexion. La pseudonymisation temporaire n’est pas une anonymisation irréversible.",
+          "Une échéance dérivée (activityReviewDueAt) est conservée pour déclencher la revue à J+180 après la purge de lastActiveAt. Les demandes de maintien ou de restauration sont examinées par l’administration."
+        ]],
+        ["Journaux d’audit", [
+          "Les journaux d’audit reçoivent une échéance de 60 jours. Dans le code actuel, leur suppression est effectuée par une action d’administration protégée par le second facteur. Une éventuelle règle de suppression automatique configurée dans Firebase Console doit être vérifiée séparément."
+        ]],
+        ["Contrôle et référence APDP", [
+          "Vous pouvez fermer votre session depuis l’application. Les cookies et données de site peuvent être supprimés depuis les paramètres du navigateur.",
+          "Référence : point 3.d de l’autorisation APDP relative à l’information sur les cookies et les traces de connexion, leurs finalités et leurs durées de conservation."
+        ]]
+      ]
+    },
+    legal: {
+      title: "Mentions légales",
+      sections: [
+        ["Éditeur", [
+          "Mon Artisan est éditée par l’établissement HUGO SERVICES EB PLUS, représenté par son Gérant Monsieur DOSSOU Hugues Senan.",
+          "Adresse : Abomey-Calavi, Quartier Cococodji.",
+          "Téléphone : +229 01 97 33 89 31.",
+          "E-mail : ydossou22@gmail.com."
+        ]],
+        ["Hébergement et autorisation", [
+          "Les services applicatifs utilisent l’infrastructure Firebase/Google. Les données sont hébergées sur l’infrastructure Cloud de Google LLC (États-Unis).",
+          "Traitement autorisé par l’Autorité de Protection des Données Personnelles (APDP) du Bénin suivant la Délibération n° 2026-677/AT/APDP/DST/SC du 21 octobre 2026 (valable 2 ans)."
+        ]]
+      ]
     }
-    var items = ids.map(function (aid) {
-      var a = artisanById(aid); if (!a) return "";
-      var msgs = state.chats[aid] || [];
-      var last = msgs[msgs.length - 1] || { text: "", time: nowISO() };
-      return '<a class="card list-item" href="#/chat/' + aid + '" style="text-decoration:none;color:inherit"><div class="row">' + avatarHTML(a.nom) +
-        '<div class="grow"><p class="art-name">' + esc(a.nom) + "</p>" +
-        '<p class="art-job">' + esc(a.metier) + "</p>" +
-        '<p class="art-meta" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(last.text) + "</p></div>" +
-        '<span class="hint small">' + fmtTime(last.time) + "</span></div></a>";
-    }).join("");
-    return topbar("Messages", "#/home") + '<div class="section">' + items + "</div>";
+  };
+  function legalSectionHTML(title, paragraphs) {
+    return '<section class="white-block" style="border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.08);padding:18px;margin-bottom:14px">' +
+      '<h2 class="h3">' + esc(title) + "</h2>" +
+      paragraphs.map(function (p) { return '<p class="body-m" style="margin-top:10px;line-height:1.5">' + esc(p) + "</p>"; }).join("") +
+      "</section>";
+  }
+  function viewLegal(doc) {
+    var d = LEGAL_DOCS[doc] || LEGAL_DOCS.privacy;
+    var html = "";
+    d.sections.forEach(function (s) { html += legalSectionHTML(s[0], s[1]); });
+    if (doc === "cookies") {
+      html += '<button type="button" class="metier-card" data-action="cookie-open" style="width:100%;text-align:left;border:0;font-family:inherit">' +
+        '<span class="metier-ico">' + mi("tune", 24, "#1A3C6E") + "</span>" +
+        '<span class="metier-main"><span class="metier-name">Modifier mes préférences facultatives</span>' +
+        '<span class="metier-sub" style="display:block">Vous pouvez changer votre choix à tout moment.</span></span>' +
+        mi("chevron_right", 24, "#757575") + "</button>";
+      html += legalSectionHTML("Site de l’APDP du Bénin", [
+        "Consultez les ressources publiques de l’Autorité de Protection des Données Personnelles. Vérifiez auprès de l’APDP le modèle précis à utiliser."
+      ]).replace("</section>",
+        '<div style="margin-top:8px"><a class="linkbtn" href="https://www.apdp.bj/" target="_blank" rel="noopener">' + mi("open_in_new", 18, "#1A3C6E") + " www.apdp.bj</a></div></section>");
+    }
+    return appBarBack(d.title, "BACK") +
+      '<div class="scr"><div style="padding:20px">' + html +
+      '<p class="body-s center" style="margin-top:12px">Dernière mise à jour : 26 décembre 2026</p>' +
+      "</div></div>";
+  }
+  function viewPrivacyData() {
+    return appBarBack("Confidentialité et données personnelles", "BACK") +
+      '<div class="scr"><div style="padding:20px;display:flex;flex-direction:column;gap:14px">' +
+      '<section class="white-block" style="border-radius:12px;padding:18px;box-shadow:0 1px 3px rgba(0,0,0,.08)">' +
+        '<h2 class="h3">Accès et rectification</h2>' +
+        '<div style="height:10px"></div>' +
+        setTile("person_outline", "Modifier mon profil", "Nom, prénom, téléphone, localisation", "#/edit-profile") +
+      "</section>" +
+      '<section class="white-block" style="border-radius:12px;padding:18px;box-shadow:0 1px 3px rgba(0,0,0,.08)">' +
+        '<h2 class="h3">Utilisation de la localisation</h2>' +
+        '<p class="body-m" style="margin-top:10px;line-height:1.5">Votre localisation sert à trouver les artisans proches de vous et à préparer vos demandes. Vous pouvez la modifier à tout moment dans votre profil.</p>' +
+        '<div style="height:6px"></div>' +
+        setTile("location_on", "Réglages de localisation", "Modifier ma ville et mon quartier", "#/edit-profile") +
+      "</section>" +
+      '<section class="white-block" style="border-radius:12px;padding:18px;box-shadow:0 1px 3px rgba(0,0,0,.08)">' +
+        '<h2 class="h3">Notifications non essentielles</h2>' +
+        '<p class="body-m" style="margin-top:10px;line-height:1.5">Vous pouvez gérer vos notifications depuis les paramètres.</p>' +
+        '<div style="height:6px"></div>' +
+        setTile("notifications_none", "Notifications", "Gérer vos notifications", "#/notifications") +
+      "</section>" +
+      '<section class="white-block" style="border-radius:12px;padding:18px;box-shadow:0 1px 3px rgba(0,0,0,.08)">' +
+        '<h2 class="h3">Télécharger mes données personnelles</h2>' +
+        '<p class="body-m" style="margin-top:10px;line-height:1.5">Exportez une copie de vos données enregistrées sur cet appareil (profil, commandes, conversations, notifications).</p>' +
+        '<div style="height:12px"></div>' +
+        '<button type="button" class="btn outline auto" data-action="export-data">' + mi("download", 18, "#1A3C6E") + "Télécharger mes données</button>" +
+      "</section>" +
+      '<section class="white-block" style="border-radius:12px;padding:18px;box-shadow:0 1px 3px rgba(0,0,0,.08);border:1px solid rgba(192,57,43,.35)">' +
+        '<h2 class="h3" style="color:#C0392B">Supprimer mon compte</h2>' +
+        '<p class="body-m" style="margin-top:10px;line-height:1.5">Cette action efface votre profil et vos données sur cet appareil.</p>' +
+        '<div style="height:12px"></div>' +
+        '<button type="button" class="btn outline-red auto" data-action="delete-account-open">' + mi("delete", 18, "#C0392B") + "Effacer mon compte</button>" +
+      "</section>" +
+      "</div></div>";
   }
 
-  function ensureChat(a) {
-    if (!state.chats[a.id] || !state.chats[a.id].length) {
-      state.chats[a.id] = [{
-        from: "them", time: nowISO(),
-        text: "Bonjour ! Merci pour votre message. Je suis " + a.nom.split(" ")[0] + ", " + a.metier.toLowerCase() + " à " + a.ville + ". Racontez-moi votre besoin, je vous réponds très vite."
+  /* ---------- Soumissions de formulaires ---------- */
+  function fieldErr(id, msg) {
+    var el = document.getElementById(id);
+    if (el) { el.textContent = msg; el.hidden = !msg; }
+    return !msg;
+  }
+  function valEmail(v) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v); }
+  function valPhone(v) { return (v.replace(/\D/g, "").length >= 8); }
+  function digits(v) { return (v || "").replace(/\D+/g, ""); }
+
+  function handleFormSubmit(e) {
+    var form = e.target;
+    var id = form.id;
+    if (id === "login-form") {
+      e.preventDefault();
+      var loginId = form.elements.identifiant.value.trim();
+      var pw = form.elements["li-pass"].value;
+      var ok = true;
+      ok = fieldErr("li-id-err", !loginId ? "Veuillez entrer votre email ou téléphone" : "") && ok;
+      if (!pw) { fieldErr("li-pass-err", "Veuillez entrer votre mot de passe"); ok = false; }
+      else if (pw.length < 6) { fieldErr("li-pass-err", "Le mot de passe doit contenir au moins 6 caractères"); ok = false; }
+      else fieldErr("li-pass-err", "");
+      if (!ok) return;
+      var user = findLoginUser(loginId, pw);
+      if (!user) {
+        fieldErr("li-pass-err", "Email/téléphone ou mot de passe incorrect");
+        toast("Email ou mot de passe incorrect", "error");
+        return;
+      }
+      state.user = publicUser(user);
+      saveState();
+      toast("Connexion réussie");
+      location.hash = "#/home";
+      return;
+    }
+    if (id === "register-form") {
+      e.preventDefault();
+      var f = form.elements;
+      var ok2 = true;
+      ok2 = fieldErr("reg-nom-err", f["reg-nom"].value.trim().length < 2 ? "Veuillez entrer votre nom" : "") && ok2;
+      ok2 = fieldErr("reg-prenom-err", f["reg-prenom"].value.trim().length < 2 ? "Veuillez entrer votre prénom" : "") && ok2;
+      ok2 = fieldErr("reg-email-err", !valEmail(f["reg-email"].value.trim()) ? "Veuillez entrer un email valide" : "") && ok2;
+      ok2 = fieldErr("reg-tel-err", !valPhone(f["reg-tel"].value) ? "Veuillez entrer un numéro de téléphone valide" : "") && ok2;
+      var pwErr = "";
+      if (!f["reg-pass"].value) pwErr = "Veuillez entrer un mot de passe";
+      else if (f["reg-pass"].value.length < 8) pwErr = "Le mot de passe doit contenir au moins 8 caractères";
+      else if (!/[A-Z]/.test(f["reg-pass"].value) || !/[a-z]/.test(f["reg-pass"].value) || !/\d/.test(f["reg-pass"].value) || !/[^A-Za-z0-9]/.test(f["reg-pass"].value)) {
+        pwErr = "Le mot de passe doit contenir une majuscule, une minuscule, un chiffre et un symbole";
+      }
+      ok2 = fieldErr("reg-pass-err", pwErr) && ok2;
+      ok2 = fieldErr("reg-pass2-err", f["reg-pass"].value !== f["reg-pass2"].value ? "Les mots de passe ne correspondent pas" : "") && ok2;
+      var type = form.getAttribute("data-role") || "client";
+      if (type === "artisan") {
+        ok2 = fieldErr("reg-metier-err", !f.metier.value.trim() ? "Veuillez sélectionner votre métier" : "") && ok2;
+      }
+      if (!document.getElementById("reg-cgu").checked) { fieldErr("reg-cgu-err", "Vous devez accepter les Conditions Générales d'Utilisation"); ok2 = false; }
+      else fieldErr("reg-cgu-err", "");
+      if (!document.getElementById("reg-data").checked) { fieldErr("reg-data-err", "Vous devez consentir au traitement de vos données personnelles"); ok2 = false; }
+      else fieldErr("reg-data-err", "");
+      if (!f["reg-ville"].value) { fieldErr("reg-ville-err", "Veuillez sélectionner votre ville"); ok2 = false; }
+      else fieldErr("reg-ville-err", "");
+      if (!f["reg-quartier"].value) { fieldErr("reg-quartier-err", "Veuillez sélectionner votre quartier"); ok2 = false; }
+      else fieldErr("reg-quartier-err", "");
+      if (!ok2) return;
+      var nu = {
+        id: "local-" + Date.now().toString(36),
+        role: type === "artisan" ? "artisan" : "client",
+        nom: f["reg-nom"].value.trim(), prenom: f["reg-prenom"].value.trim(),
+        email: f["reg-email"].value.trim().toLowerCase(), telephone: digits(f["reg-tel"].value),
+        password: f["reg-pass"].value,
+        metier: type === "artisan" ? f.metier.value.trim() : "",
+        ville: f["reg-ville"].value, quartier: f["reg-quartier"].value,
+        createdAt: nowISO()
+      };
+      state.users.push(nu);
+      state.user = publicUser(nu);
+      state.loc = { ville: nu.ville || "", quartier: nu.quartier || "" };
+      saveState();
+      toast("Compte créé avec succès ! Bienvenue sur Mon Artisan");
+      location.hash = "#/home";
+      return;
+    }
+    if (id === "forgot-form") {
+      e.preventDefault();
+      var em = form.elements.email.value.trim();
+      if (!em) { fieldErr("fp-email-err", "Veuillez entrer votre email"); return; }
+      if (em.indexOf("@") === -1) { fieldErr("fp-email-err", "Email invalide"); return; }
+      fieldErr("fp-email-err", "");
+      var zone = document.getElementById("forgot-zone");
+      if (zone) {
+        zone.innerHTML =
+          '<div style="display:flex;flex-direction:column;align-items:center;text-align:center">' +
+          '<div style="width:120px;height:120px;border-radius:50%;background:rgba(39,174,96,.1);display:grid;place-items:center">' +
+          mi("mark_email_read", 60, "#27AE60") + "</div>" +
+          '<h2 class="h2" style="color:#27AE60;margin-top:32px">Email envoyé !</h2>' +
+          '<p class="body-m" style="margin-top:16px">Nous avons envoyé un lien de réinitialisation à</p>' +
+          '<p class="body-m" style="color:#1A3C6E;font-weight:700;margin-top:8px">' + esc(em) + "</p>" +
+          '<div style="height:24px"></div>' +
+          '<a class="btn" href="#/login">Retour à la connexion</a></div>';
+      } else { location.hash = "#/login"; }
+      return;
+    }
+    if (id === "change-pass-form") {
+      e.preventDefault();
+      var cf = form.elements;
+      var ok3 = true;
+      ok3 = fieldErr("cp-old-err", !cf.ancien.value ? "Veuillez entrer votre mot de passe actuel" : "") && ok3;
+      var npw = "";
+      if (!cf["cp-new"].value) npw = "Veuillez entrer un nouveau mot de passe";
+      else if (cf["cp-new"].value.length < 8) npw = "Le mot de passe doit contenir au moins 8 caractères";
+      else if (!/[A-Z]/.test(cf["cp-new"].value) || !/[a-z]/.test(cf["cp-new"].value) || !/\d/.test(cf["cp-new"].value) || !/[^A-Za-z0-9]/.test(cf["cp-new"].value)) {
+        npw = "Le mot de passe doit contenir une majuscule, une minuscule, un chiffre et un symbole";
+      }
+      ok3 = fieldErr("cp-new-err", npw) && ok3;
+      ok3 = fieldErr("cp-new2-err", cf["cp-new"].value !== cf["cp-new2"].value ? "Les mots de passe ne correspondent pas" : "") && ok3;
+      if (!ok3) return;
+      var cu = state.users.filter(function (x) { return x.id === state.user.id; })[0];
+      if (cu) {
+        if (cu.password && cu.password !== cf.ancien.value) {
+          fieldErr("cp-old-err", "Mot de passe actuel incorrect");
+          toast("Mot de passe actuel incorrect", "error");
+          return;
+        }
+        cu.password = cf["cp-new"].value;
+        state.user = Object.assign({}, state.user, { lastPasswordChangeAt: nowISO() });
+        saveState();
+      }
+      toast("Mot de passe modifié avec succès");
+      history.back();
+      return;
+    }
+    if (id === "adv-search-form") {
+      e.preventDefault();
+      var af = form.elements;
+      var q = af.q.value.trim();
+      var cat = af.categorie.value.trim();
+      var ville = af["adv-ville"].value;
+      var quartier = af["adv-quartier"].value;
+      var rayon = Number(af.rayon.value) || 10;
+      closeSheet();
+      var p = new URLSearchParams();
+      if (q) p.set("query", q);
+      if (cat) p.set("categorie", cat);
+      if (ville) p.set("ville", ville);
+      if (quartier) p.set("quartier", quartier);
+      p.set("rayon", String(rayon));
+      location.hash = "#/search?" + p.toString();
+      return;
+    }
+    if (id === "search-form") {
+      e.preventDefault();
+      // La barre de recherche est "en direct" (oninput) : ce submit est surtout
+      // une sécurité (touche Entrée) — on recharge la vue avec le mot clé.
+      var sv = form.elements.keyword.value.trim();
+      var cur = parseRoute(location.hash);
+      location.hash = buildSearchHash(Object.assign({}, cur.params, { query: sv }));
+      return;
+    }
+    if (id === "home-search-form") {
+      e.preventDefault();
+      var hq = form.elements.q.value.trim();
+      location.hash = hq ? "#/search?query=" + encodeURIComponent(hq) : "#/search";
+      return;
+    }
+    if (id === "search-filter-form") {
+      e.preventDefault();
+      var sp = Object.assign({}, searchCtx || {});
+      sp.ville = form.elements["sf-ville"].value;
+      sp.quartier = form.elements["sf-quartier"].value;
+      sp.rayon = form.elements.rayon.value;
+      closeSheet();
+      location.hash = buildSearchHash(sp);
+      return;
+    }
+    if (id === "chat-form") {
+      e.preventDefault();
+      var input = form.elements.text;
+      var txt = input.value.trim();
+      if (!txt) return;
+      var aid = form.getAttribute("data-artisan");
+      var a2 = artisanById(aid);
+      if (!a2) return;
+      var ch = ensureChat(a2);
+      ch.messages.push({ from: "me", text: txt, ts: nowISO() });
+      saveState();
+      render();
+      var sc = document.getElementById("chat-scroll");
+      if (sc) sc.scrollTop = sc.scrollHeight;
+      setTimeout(function () { artisanAutoReply(a2); }, 900);
+      return;
+    }
+    if (id === "report-form") {
+      e.preventDefault();
+      var details = form.elements.details.value.trim();
+      if (details.length < 5) { fieldErr("report-err", "Veuillez décrire le problème (5 caractères minimum)"); return; }
+      closeDialog();
+      toast("Signalement envoyé. Merci, notre équipe va examiner ce problème.");
+      var ra = artisanById(form.getAttribute("data-artisan"));
+      if (ra) addNotif("Signalement envoyé", "Problème signalé concernant " + (ra.nom || "l'artisan") + ".", "#/conversations", "report_problem");
+      return;
+    }
+    if (id === "profile-form") {
+      e.preventDefault();
+      var pf = form.elements;
+      var nom = pf.nom.value.trim(), prenom = pf.prenom.value.trim(), tel = pf.telephone.value.trim();
+      if (nom.length < 2) { toast("Veuillez entrer votre nom", "error"); return; }
+      if (prenom.length < 2) { toast("Veuillez entrer votre prénom", "error"); return; }
+      if (!valPhone(tel)) { toast("Veuillez entrer un numéro de téléphone valide", "error"); return; }
+      var ville = pf["prof-ville"].value, quartier = pf["prof-quartier"].value;
+      if (!ville) { fieldErr("pf-local-err", "Veuillez sélectionner votre ville"); return; }
+      if (!quartier) { fieldErr("pf-local-err", "Veuillez sélectionner votre quartier"); return; }
+      state.user = Object.assign({}, state.user, {
+        nom: nom, prenom: prenom, telephone: digits(tel), ville: ville, quartier: quartier
+      });
+      var mine = state.users.filter(function (x) { return x.id === state.user.id; })[0];
+      if (mine) { mine.nom = nom; mine.prenom = prenom; mine.telephone = digits(tel); mine.ville = ville; mine.quartier = quartier; }
+      state.loc = { ville: ville, quartier: quartier };
+      saveState();
+      toast("Profil mis à jour");
+      history.back();
+      return;
+    }
+    if (id === "order-form") {
+      e.preventDefault();
+      submitOrder(form);
+      return;
+    }
+    if (id === "rate-form") {
+      e.preventDefault();
+      var orderId = form.getAttribute("data-order");
+      var rating = Number(form.getAttribute("data-rating") || 0);
+      var comment = form.elements.commentaire.value.trim();
+      if (!rating) {
+        toast("Veuillez sélectionner une note", "error");
+        return;
+      }
+      var ord = findOrder(orderId);
+      if (ord) {
+        ord.noteClient = rating;
+        ord.commentaireClient = comment;
+        var ra2 = artisanById(ord.artisanId);
+        var oldNote = ra2 && ra2.note ? ra2.note : 0;
+        var oldAvis = ra2 && ra2.avis ? ra2.avis : 0;
+        if (ra2 && API_AVAILABLE === false) {
+          ra2.note = ((oldNote * oldAvis) + rating) / (oldAvis + 1);
+          ra2.avis = oldAvis + 1;
+        }
+        saveState();
+        addNotif("✅ Merci pour votre avis", "Votre note de " + rating + "/5 a été enregistrée pour " + (ra2 ? ra2.nom : "l'artisan") + ".", "#/commandes", "star");
+      }
+      toast("Merci pour votre avis !");
+      location.hash = "#/commandes";
+      return;
+    }
+  }
+
+  var photoFiles = [];
+  function handlePhotosInput(e) {
+    var input = e.target;
+    var files = Array.prototype.slice.call(input.files || []);
+    var accepted = files.filter(function (f) { return f.type.indexOf("image/") === 0; });
+    if (accepted.length < files.length) toast("Certaines photos ont été ignorées (format non pris en charge)", "error");
+    var room = 3 - photoFiles.length;
+    if (room <= 0) { toast("Maximum 3 photos par commande", "error"); input.value = ""; return; }
+    var toAdd = accepted.slice(0, room);
+    if (accepted.length > room) toast("Maximum 3 photos par commande", "error");
+    Promise.all(toAdd.map(function (f) {
+      return new Promise(function (res) {
+        var r = new FileReader();
+        r.onload = function () { res(r.result); };
+        r.onerror = function () { res(null); };
+        r.readAsDataURL(f);
+      });
+    })).then(function (urls) {
+      urls.forEach(function (u) { if (u) photoFiles.push(u); });
+      refreshPhotoPreview();
+    });
+    input.value = "";
+  }
+  function refreshPhotoPreview() {
+    var wrap = document.getElementById("photo-preview");
+    var txt = document.getElementById("photo-count-txt");
+    if (txt) {
+      txt.textContent = photoFiles.length
+        ? photoFiles.length + " photo(s) · touchez pour en ajouter"
+        : "Ajouter des photos (max 3)";
+    }
+    if (!wrap) return;
+    wrap.innerHTML = photoFiles.map(function (u, i) {
+      return '<div class="photo-thumb has-img"><img src="' + u + '" alt="">' +
+        '<button type="button" class="photo-del" data-action="photo-remove" data-index="' + i + '" aria-label="Retirer la photo">' + mi("close") + "</button></div>";
+    }).join("");
+  }
+  function submitOrder(form) {
+    var artisanId = form.getAttribute("data-artisan");
+    var typeCommande = form.getAttribute("data-type");
+    var a = artisanById(artisanId);
+    var desc = form.elements.description.value.trim();
+    var adresse = form.elements.adresse.value.trim();
+    var date = form.elements.date.value;
+    var heure = form.elements.heure.value;
+    var ok = true;
+    fieldErr("order-err", "");
+    if (desc.length < 3) { fieldErr("of-desc-err", "Veuillez décrire le travail à réaliser"); ok = false; }
+    else fieldErr("of-desc-err", "");
+    if (!ok) return;
+    // Splash Flutter : full-screen loading (pas de dialog)
+    var viewEl = $("#view");
+    if (viewEl) {
+      viewEl.style.pointerEvents = "none";
+      viewEl.style.opacity = "0.85";
+    }
+    var client = state.user || {};
+    var payload = {
+      artisanId: artisanId,
+      titre: a ? (a.metier || "Prestation") : "Prestation",
+      description: desc,
+      ville: state.loc.ville || client.ville || "Cotonou",
+      quartier: state.loc.quartier || client.quartier || "",
+      adresse: adresse,
+      dateIntervention: date || "",
+      heureIntervention: heure || "",
+      typeCommande: typeCommande,
+      montant: 0,
+      clientNom: ((client.prenom || "") + " " + (client.nom || "")).trim() || "Client MonArtisan",
+      clientTelephone: client.telephone || "",
+      clientEmail: client.email || ""
+    };
+    if (API_AVAILABLE) {
+      fetch("api/commandes.php", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      }).then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j }; }); })
+        .then(function (res) {
+          viewEl.style.pointerEvents = "";
+          viewEl.style.opacity = "";
+          if (res.j && res.j.ok && res.j.commandeId) {
+            state.orders.unshift({
+              id: res.j.commandeId,
+              artisanId: artisanId, metier: res.j.metier || payload.titre, categorie: res.j.categorie || "",
+              description: desc, ville: payload.ville, quartier: payload.quartier,
+              adresse: adresse, date: date || "", heure: heure || "",
+              statut: "en_attente", typeCommande: typeCommande, montant: 0,
+              paiementStatut: "en_attente", createdAt: nowISO(), noteClient: 0, commentaireClient: "",
+              photos: photoFiles.slice()
+            });
+            saveState();
+            addNotif("✅ Demande envoyée", "Votre demande a été envoyée à " + (a ? a.nom : "l'artisan") + ".", "#/commandes", "assignment_turned_in");
+            showSuccessDialog(res.j.commandeId);
+          } else {
+            toast((res.j && res.j.error) || "Impossible d'envoyer la commande pour le moment. Réessayez plus tard.", "error");
+          }
+        })
+        .catch(function () {
+          viewEl.style.pointerEvents = "";
+          viewEl.style.opacity = "";
+          toast("Impossible d'envoyer la commande pour le moment. Réessayez plus tard.", "error");
+        });
+      return;
+    }
+    // Mode démo local
+    state.orders.unshift({
+      id: "cmd-" + Date.now().toString(36),
+      artisanId: artisanId, metier: a ? a.metier : "", categorie: a ? a.categorie : "",
+      description: desc, ville: payload.ville, quartier: payload.quartier,
+      adresse: adresse, date: date || "", heure: heure || "",
+      statut: "en_attente", typeCommande: typeCommande, montant: 0,
+      paiementStatut: "en_attente", createdAt: nowISO(), noteClient: 0, commentaireClient: "",
+      photos: photoFiles.slice()
+    });
+    saveState();
+    addNotif("✅ Demande envoyée", "Votre demande a été envoyée à " + (a ? a.nom : "l'artisan") + ".", "#/commandes", "assignment_turned_in");
+    if (viewEl) { viewEl.style.pointerEvents = ""; viewEl.style.opacity = ""; }
+    showSuccessDialog(state.orders[0].id);
+  }
+
+  /* ---------- Actions (clics) ---------- */
+  var clickHandlers = {
+    "eye-toggle": function (btn) {
+      var targetId = btn.getAttribute("data-target");
+      var input = document.getElementById(targetId);
+      if (!input) return;
+      var show = input.type === "password";
+      input.type = show ? "text" : "password";
+      btn.innerHTML = mi(show ? "visibility_off" : "visibility", 22, "#757575");
+    },
+    "clear-search": function (btn) {
+      var cur = parseRoute(location.hash);
+      var np = Object.assign({}, cur.params);
+      delete np.q; delete np.query; delete np.metier;
+      location.hash = buildSearchHash(np);
+    },
+    "close-sheet": function () { closeSheet(); },
+    "sheet-photo": function (btn) {
+      var id = btn.getAttribute("data-id");
+      closeSheet();
+      location.hash = "#/artisan/" + encodeURIComponent(id);
+    },
+    "cat-tap": function (el, e) {
+      var id = el.getAttribute("data-id");
+      location.hash = "#/categorie/" + encodeURIComponent(id);
+    },
+    "metier-tap": function (el) {
+      var metier = el.getAttribute("data-metier");
+      location.hash = "#/search?metier=" + encodeURIComponent(metier);
+    },
+    "artisan-tap": function (el) {
+      var id = el.getAttribute("data-id");
+      location.hash = "#/artisan/" + encodeURIComponent(id);
+    },
+    "menu-open": function (btn, e) {
+      e.stopPropagation();
+      var root = document.getElementById("menu-root");
+      var u = state.user;
+      var items = "";
+      items += '<button type="button" class="popup-item" data-action="m-profile">' + mi("edit", 20) + "Modifier mon profil</button>";
+      items += '<button type="button" class="popup-item" data-action="m-orders">' + mi("assignment", 20) + "Mes commandes</button>";
+      if (u && u.isArtisan) items += '<button type="button" class="popup-item" data-action="m-mode">' + mi("work", 20) + "Passer en mode Artisan</button>";
+      items += '<button type="button" class="popup-item" data-action="m-settings">' + mi("settings", 20) + "Paramètres</button>";
+      items += '<button type="button" class="popup-item" data-action="m-logout">' + mi("logout", 20) + "Déconnexion</button>";
+      root.innerHTML = '<div class="popup-backdrop" data-action="menu-close"></div><div class="popup-menu" role="menu">' + items + "</div>";
+      var h = 48 * (items.match(/popup-item/g) || []).length;
+      root.querySelector(".popup-menu").style.top = (btn.getBoundingClientRect().bottom + 4) + "px";
+      root.style.setProperty("--h", h + "px");
+    },
+    "menu-close": function () { var r = document.getElementById("menu-root"); if (r) r.innerHTML = ""; },
+    "m-profile": function () { clickHandlers["menu-close"](); location.hash = "#/edit-profile"; },
+    "m-orders": function () { clickHandlers["menu-close"](); location.hash = "#/commandes"; },
+    "m-settings": function () { clickHandlers["menu-close"](); location.hash = "#/settings"; },
+    "m-logout": function () { clickHandlers["menu-close"](); openLogoutDialog(); },
+    "m-mode": function () {
+      clickHandlers["menu-close"]();
+      toast("Mode Artisan : cette version web est destinée aux clients. Son espace arrive bientôt.");
+    },
+    "logout-open": function () { openLogoutDialog(); },
+    "close-dialog": function () { closeDialog(); },
+    "success-ok": function (btn) {
+      closeDialog();
+      photoFiles = [];
+      location.hash = "#/commandes";
+    },
+    "agree-go-back": function () {
+      state.user = Object.assign({}, state.user, { agreedTerms: true, agreedPrivacy: true });
+      saveState();
+      history.back();
+    },
+    "orders-filter": function (btn) {
+      ordersFilter = btn.getAttribute("data-val");
+      render();
+    },
+    "open-order": function (el) {
+      location.hash = "#/commande/" + encodeURIComponent(el.getAttribute("data-id"));
+    },
+    "order-finish": function (btn, e) {
+      e.stopPropagation();
+      confirmDialog("Prestation terminée ?", "Confirmez-vous que l'artisan a terminé le travail ?", "Pas encore", "Oui, terminé", "order-finish-confirm", btn.getAttribute("data-id"));
+    },
+    "order-finish-confirm": function (btn) {
+      var ord = findOrder(btn.getAttribute("data-id"));
+      closeDialog();
+      if (!ord) return;
+      ord.statut = "validee";
+      if (!ord.paiementStatut || ord.paiementStatut === "en_attente") ord.paiementStatut = "debloque";
+      saveState();
+      var a = artisanById(ord.artisanId);
+      addNotif("✅ Prestation terminée", "Merci ! Votre avis compte pour " + (a ? a.nom : "l'artisan") + ".", "#/commandes", "check_circle");
+      toast("Prestation terminée. Merci de noter l'artisan !");
+      location.hash = "#/rate/" + encodeURIComponent(ord.id);
+    },
+    "cancel-order": function (btn) {
+      confirmDialog("Annuler la commande ?", "Voulez-vous vraiment annuler cette commande ?", "Non", "Oui, annuler", "cancel-order-confirm", btn.getAttribute("data-id"), true);
+    },
+    "cancel-order-confirm": function (btn) {
+      var ord = findOrder(btn.getAttribute("data-id"));
+      closeDialog();
+      if (!ord) return;
+      ord.statut = "annulee";
+      saveState();
+      addNotif("Commande annulée", "Votre commande a été annulée.", "#/commandes", "cancel");
+      toast("Commande annulée");
+      if (location.hash.indexOf("#/commande/") === 0) location.hash = "#/commandes";
+      else render();
+    },
+    "call-artisan": function (btn) {
+      var a = artisanById(btn.getAttribute("data-id"));
+      var tel = a && a.tel ? String(a.tel).replace(/\s/g, "") : "";
+      if (tel) location.href = "tel:" + tel;
+      else toast("Numéro de téléphone non disponible", "error");
+    },
+    "chat-artisan": function (btn) { location.hash = "#/chat/" + encodeURIComponent(btn.getAttribute("data-id")); },
+    "order-artisan": function (btn) {
+      location.hash = "#/commander/" + encodeURIComponent(btn.getAttribute("data-id")) + "?type=panne_connue";
+    },
+    "cmd-type": function (btn) {
+      location.hash = "#/commander/" + encodeURIComponent(btn.getAttribute("data-id")) + "?type=" + encodeURIComponent(btn.getAttribute("data-type"));
+    },
+    "pay-fedapay": function (btn) {
+      var ord = findOrder(btn.getAttribute("data-id"));
+      if (!ord) return;
+      var u = state.user || {};
+      try { localStorage.setItem("monartisanPwa.pendingOrder", ord.id); } catch (e) {}
+      toast("Redirection vers FedaPay…");
+      fetch("api/fedapay-initiate.php", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          montant: Number(ord.montant) || 0,
+          commandeId: ord.id,
+          clientNom: ((u.prenom || "") + " " + (u.nom || "")).trim() || "Client",
+          clientTelephone: u.telephone || "",
+          clientEmail: u.email || ""
+        })
+      }).then(function (r) { return r.json(); }).then(function (d) {
+        if (d && d.paymentUrl) { location.href = d.paymentUrl; }
+        else { toast((d && d.error) || "Le paiement est momentanément indisponible.", "error"); }
+      }).catch(function () { toast("Le paiement est momentanément indisponible.", "error"); });
+    },
+    "rate-pick": function (btn) {
+      var val = Number(btn.getAttribute("data-val"));
+      var form = document.getElementById("rate-form");
+      if (form) form.setAttribute("data-rating", String(val));
+      $$("#rate-stars .rate-star .mi").forEach(function (ico, idx) {
+        ico.textContent = idx + 1 <= val ? "star" : "star_border";
+      });
+      var lbl = document.getElementById("rate-label");
+      if (lbl) lbl.textContent = RATE_TEXTS[val] || "";
+    },
+    "go-rate": function (btn, e) {
+      e.stopPropagation();
+      location.hash = "#/rate/" + encodeURIComponent(btn.getAttribute("data-id"));
+    },
+    "fav-toggle": function (btn, e) {
+      e.stopPropagation();
+      var id = btn.getAttribute("data-id");
+      var idx = state.favorites.indexOf(id);
+      if (idx > -1) { state.favorites.splice(idx, 1); toast("Retiré des favoris"); }
+      else { state.favorites.push(id); toast("Ajouté aux favoris"); }
+      saveState();
+      render();
+    },
+    "detect-position": function () {
+      var inp = document.getElementById("of-adresse");
+      if (inp && inp.value.trim()) return;
+      geolocate(function (pos) {
+        if (inp) inp.value = (pos.quartier ? pos.quartier + ", " : "") + pos.ville;
+        toast("Position détectée : " + pos.ville + (pos.quartier ? " - " + pos.quartier : ""));
+      });
+    },
+    "photo-remove": function (btn) {
+      var i = Number(btn.getAttribute("data-index"));
+      photoFiles.splice(i, 1);
+      refreshPhotoPreview();
+    },
+    "refresh-conv": function () { render(); toast("Liste actualisée"); },
+    "conv-longpress": function (el, e) {
+      if (el.getAttribute("data-long") !== "1") {
+        e.preventDefault();
+        el.setAttribute("data-long", "1");
+        setTimeout(function () { el.removeAttribute("data-long"); }, 600);
+        toast("Appui prolongé détecté — touchez à nouveau pour ouvrir");
+        return;
+      }
+    },
+    "report-open": function (btn) { openReportDialog(btn.getAttribute("data-id")); },
+    "notif-read-all": function () {
+      state.notifications.forEach(function (n) { n.read = true; });
+      saveState(); updateBadges(); render();
+      toast("Toutes les notifications sont marquées comme lues");
+    },
+    "notif-delete-all-open": function () {
+      confirmDialog("Tout supprimer ?", "Voulez-vous vraiment supprimer toutes les notifications ?", "Annuler", "Tout supprimer", "notif-delete-all", null, true);
+    },
+    "notif-delete-all": function () {
+      closeDialog();
+      state.notifications = [];
+      saveState(); updateBadges(); render();
+      toast("Notifications supprimées");
+    },
+    "notif-delete": function (btn, e) {
+      e.stopPropagation();
+      var id = btn.getAttribute("data-id");
+      state.notifications = state.notifications.filter(function (n) { return n.id !== id; });
+      saveState(); updateBadges(); render();
+    },
+    "notif-open": function (el, e) {
+      if (e.target.closest && e.target.closest('[data-action="notif-delete"]')) return;
+      var id = el.getAttribute("data-id");
+      var n = state.notifications.filter(function (x) { return x.id === id; })[0];
+      if (!n) return;
+      n.read = true; saveState(); updateBadges();
+      var dest = n.lien || n.target; if (dest) { location.hash = dest; return; }
+      if (n.commandeId) {
+        if (findOrder(n.commandeId)) { location.hash = "#/commande/" + encodeURIComponent(n.commandeId); return; }
+        toast("Commande introuvable", "error"); render(); return;
+      }
+      render();
+    },
+    "about-open": function () { openAboutDialog(); },
+    "support-toast": function () { toast("Aide : support@monartisan.bj"); },
+    "export-data": function () {
+      var blob = new Blob([JSON.stringify({
+        profil: state.user, commandes: state.orders, conversations: state.chats,
+        notifications: state.notifications, favoris: state.favorites, exporteLe: nowISO()
+      }, null, 2)], { type: "application/json" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url; a.download = "monartisan-mes-donnees.json";
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 500);
+      toast("Données téléchargées");
+    },
+    "delete-account-open": function () {
+      confirmDialog("Supprimer mon compte ?", "Cette action efface votre profil et vos données sur cet appareil.", "Annuler", "Effacer mon compte", "delete-account-confirm", null, true);
+    },
+    "delete-account-confirm": function () {
+      closeDialog();
+      try { localStorage.removeItem(STORE_KEY); } catch (e) {}
+      state = freshState(); saveState();
+      toast("Compte effacé de cet appareil");
+      location.hash = "#/role";
+    },
+    "cookie-open": function () { bannerEl("cookie-banner").hidden = false; },
+    "cookie-accept": function () {
+      state.cookieChoice = "accepted"; state.cookieChoiceAt = nowISO(); saveState();
+      bannerEl("cookie-banner").hidden = true;
+      toast("Merci !");
+    },
+    "cookie-refuse": function () {
+      state.cookieChoice = "refused"; state.cookieChoiceAt = nowISO(); saveState();
+      bannerEl("cookie-banner").hidden = true;
+    },
+    "install-dismiss": function () {
+      state.installDismissedAt = nowISO(); saveState();
+      bannerEl("install-banner").hidden = true;
+    },
+    "install-prompt": function () {
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        deferredInstallPrompt.userChoice.then(function () {
+          deferredInstallPrompt = null;
+          bannerEl("install-banner").hidden = true;
+        });
+      } else {
+        toast("Pour installer : menu du navigateur → « Ajouter à l'écran d'accueil »");
+      }
+    },
+    "logout-confirm": function () {
+      closeDialog();
+      state.user = null; saveState();
+      location.hash = "#/role";
+    }
+  };
+  function openLogoutDialog() {
+    openDialog(alertDialog("Déconnexion", "<p style=\"margin:0\">Voulez-vous vraiment vous déconnecter ?</p>",
+      '<button type="button" class="d-cancel" data-action="close-dialog">Annuler</button>' +
+      '<button type="button" class="d-ok" data-action="logout-confirm">Déconnexion</button>'));
+  }
+  document.addEventListener("click", function (e) {
+    var el = e.target.closest ? e.target.closest("[data-action]") : null;
+    if (!el) return;
+    var action = el.getAttribute("data-action");
+    var handler = clickHandlers[action];
+    if (handler) handler(el, e);
+  });
+  document.addEventListener("submit", handleFormSubmit);
+  document.addEventListener("change", function (e) {
+    var t = e.target;
+    if (t.id === "of-photos") { handlePhotosInput(e); return; }
+    if (t.id && t.id.indexOf("ville") > -1) {
+      var prefix = t.id.replace("ville", "");
+      var qSel = document.getElementById(prefix + "quartier");
+      var qInp = document.getElementById(prefix + "quartier-input");
+      if (qSel) fillQuartiers(qSel, t.value);
+      if (qInp) qInp.value = "";
+    }
+  });
+  document.addEventListener("input", function (e) {
+    var t = e.target;
+    if (t.id === "allcat-q") { refreshAllCat(t.value); return; }
+    if (t.id === "search-input") {
+      searchState.q = t.value;
+      var list = document.getElementById("search-results");
+      if (list) list.innerHTML = searchResultsHTML();
+      return;
+    }
+    if (t.name === "rayon") {
+      $$(".rayon-chip").forEach(function (ch) { ch.textContent = t.value + " km"; });
+      return;
+    }
+    if (t.id === "chat-input-text") {
+      var btn = document.querySelector(".chat-send .mi");
+      if (btn) btn.textContent = t.value.trim() ? "send" : "mic";
+    }
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && e.target.matches && e.target.matches(".cmd-card,.notif-card")) {
+      var id = e.target.getAttribute("data-id");
+      if (e.target.classList.contains("cmd-card")) location.hash = "#/commande/" + encodeURIComponent(id);
+      else clickHandlers["notif-open"](e.target, e);
+    }
+    if (e.key === "Escape") { closeSheet(); closeDialog(); clickHandlers["menu-close"](); }
+  });
+
+  /* ---------- Routeur ---------- */
+  function parseRoute(hash) {
+    var raw = (hash || "").replace(/^#/, "") || "/";
+    var qIndex = raw.indexOf("?");
+    var path = qIndex > -1 ? raw.slice(0, qIndex) : raw;
+    var params = {};
+    if (qIndex > -1) {
+      try {
+        var sp = new URLSearchParams(raw.slice(qIndex + 1));
+        sp.forEach(function (v, k) { params[k] = v; });
+      } catch (e) {}
+    }
+    var seg = path.split("/").filter(Boolean).map(function (s) {
+      try { return decodeURIComponent(s); } catch (e2) { return s; }
+    });
+    return { path: path, seg: seg, params: params };
+  }
+  function buildSearchHash(params) {
+    var p = new URLSearchParams();
+    ["q", "query", "metier", "categorie", "ville", "quartier", "rayon"].forEach(function (k) {
+      if (params[k] !== undefined && params[k] !== null && params[k] !== "") p.set(k, String(params[k]));
+    });
+    var s = p.toString();
+    return "#/search" + (s ? "?" + s : "");
+  }
+  function render() {
+    stopCarousel();
+    simulateDemoOrders();
+    var route = parseRoute(location.hash);
+    var seg = route.seg;
+    var html = "";
+    var isAuth = false;
+    if (!seg.length || seg[0] === "") html = viewSplash();
+    else if (seg[0] === "role") { html = viewRole(); isAuth = true; }
+    else if (seg[0] === "login") { html = viewLogin(); isAuth = true; }
+    else if (seg[0] === "register") { html = viewRegister((seg[1] || route.params.role) === "artisan" ? "artisan" : "client"); isAuth = true; }
+    else if (seg[0] === "forgot") { html = viewForgot(); isAuth = true; }
+    else if (seg[0] === "change-password") html = viewChangePassword();
+    else if (seg[0] === "home") html = viewHome();
+    else if (seg[0] === "categories" || seg[0] === "all-categories") html = viewAllCategories();
+    else if (seg[0] === "categorie") html = viewCategory(seg[1], route.params);
+    else if (seg[0] === "search") html = viewSearch(route.params);
+    else if (seg[0] === "artisan" && seg[2] === "avis") html = viewArtisanReviews(seg[1]);
+    else if (seg[0] === "artisan") html = viewArtisan(seg[1]);
+    else if (seg[0] === "commande-type") html = viewSelectType(seg[1], route.params);
+    else if (seg[0] === "commander") html = viewCreateCommande(seg[1], route.params);
+    else if (seg[0] === "commandes") html = viewOrders();
+    else if (seg[0] === "commande") html = viewOrder(seg[1]);
+    else if (seg[0] === "rate") html = viewRate(seg[1]);
+    else if (seg[0] === "notifications") html = viewNotifications();
+    else if (seg[0] === "conversations") html = viewConversations();
+    else if (seg[0] === "chat") html = viewChat(seg[1]);
+    else if (seg[0] === "settings") html = viewSettings();
+    else if (seg[0] === "edit-profile") html = viewEditProfile();
+    else if (seg[0] === "favoris") html = viewFavorites();
+    else if (seg[0] === "legal") html = viewLegal(seg[1] || "privacy");
+    else if (seg[0] === "privacy-data") html = viewPrivacyData();
+    else html = viewHome();
+
+    var view = $("#view");
+    view.innerHTML = html;
+    /* Focus management + scroll */
+    view.scrollTop = 0;
+    window.scrollTo(0, 0);
+    document.title = document.title; /* keep */
+    if (seg[0] === "home") startCarousel();
+    /* Remplissage des listes de quartiers (ville/quartier) */
+    document.querySelectorAll("select[data-quartiers-for]").forEach(function (sel) {
+      fillQuartiers(sel, sel.getAttribute("data-quartiers-for"));
+    });
+    /* Post-render : restauration de la position du scroll chat */
+    if (seg[0] === "chat") {
+      var sc = document.getElementById("chat-scroll");
+      if (sc) sc.scrollTop = sc.scrollHeight;
+    }
+    /* Navigation au clavier : accessibilité */
+    if (isAuth) {
+      var first = view.querySelector("input");
+      if (first) setTimeout(function () { try { first.focus({ preventScroll: true }); } catch (e) {} }, 60);
+    }
+  }
+  window.addEventListener("hashchange", render);
+  window.addEventListener("popstate", render);
+
+  /* ---------- Splash : 1,4 s puis redirection (Flutter : 2 s + session) ---------- */
+  var splashTimer = null;
+  function maybeInitFromSplash() {
+    if (location.hash && location.hash !== "#" && location.hash !== "#/") return;
+    splashTimer = setTimeout(function () {
+      splashTimer = null;
+      if (state.user) location.hash = "#/home";
+      else location.hash = "#/role";
+    }, 1400);
+  }
+
+  /* ---------- Démarrage ---------- */
+  function init() {
+    loadState();
+    seedDemoUser();
+    render();
+    loadRemoteArtisans();
+    /* Bannières */
+    checkCookieBanner();
+    if (typeof checkInstallBanner === "function") checkInstallBanner();
+    maybeInitFromSplash();
+  }
+  function checkCookieBanner() {
+    var el = bannerEl("cookie-banner");
+    if (!el) return;
+    var expired = false;
+    if (state.cookieChoice && state.cookieChoiceAt) {
+      var age = Date.now() - new Date(state.cookieChoiceAt).getTime();
+      expired = age > 60 * 24 * 3600 * 1000;
+    } else expired = true;
+    el.hidden = !expired;
+  }
+
+  /* ---------- API distante (artisans réels Firestore via API PHP) ---------- */
+  var API_AVAILABLE = false;
+  var REMOTE_TIMEOUT_MS = 6000;
+  function loadRemoteArtisans() {
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, REMOTE_TIMEOUT_MS);
+    fetch("api/artisans.php", { signal: ctrl.signal })
+      .then(function (r) { if (!r.ok) throw new Error("http " + r.status); return r.json(); })
+      .then(function (data) {
+        clearTimeout(timer);
+        var list = (data && data.artisans) || (data && data.data) || [];
+        if (!Array.isArray(list) || !list.length) return;
+        var mapped = list.map(function (a) {
+          return {
+            id: String(a.id), nom: a.nom || "", metier: a.metier || "", categorie: a.categorie || "",
+            ville: a.ville || "", quartier: a.quartier || "", distanceKm: a.distanceKm != null ? a.distanceKm : null,
+            rayonKm: a.rayonKm != null ? Number(a.rayonKm) : 10,
+            note: a.note != null ? Number(a.note) : null,
+            avis: a.avis != null ? Number(a.avis) : 0,
+            commandes: a.commandes != null ? Number(a.commandes) : 0,
+            experience: a.experience != null ? Number(a.experience) : null,
+            dispo: a.dispo !== false, verifie: a.verifie === true,
+            certifs: a.certifs || 0, atelier: a.atelier || "", tel: a.tel || "",
+            desc: a.desc || "", photoUrl: a.photoUrl || ""
+          };
+        });
+        window.ARTISANS = mapped;
+        API_AVAILABLE = true;
+        render();
+      })
+      .catch(function () { clearTimeout(timer); /* repli catalogue local */ });
+  }
+  window.addEventListener("beforeunload", stopCarousel);
+
+  /* ---------- PWA : service worker ---------- */
+  var deferredInstallPrompt = null;
+  window.addEventListener("beforeinstallprompt", function (e) {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    checkInstallBanner();
+  });
+  function checkInstallBanner() {
+    var el = bannerEl("install-banner");
+    if (!el) return;
+    var dismissed = state.installDismissedAt && (Date.now() - new Date(state.installDismissedAt) < 14 * 24 * 3600 * 1000);
+    var standalone = window.matchMedia && window.matchMedia("(display-mode: standalone)").matches;
+    el.hidden = !(deferredInstallPrompt && !dismissed && !standalone);
+  }
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("sw.js").catch(function () {});
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+
+  /* ---------- Fonctions d'appui (bannières, comptes locaux, localisation) ---------- */
+  function bannerEl(id) { return document.getElementById(id); }
+  function publicUser(u) {
+    if (!u) return null;
+    var c = Object.assign({}, u);
+    delete c.password;
+    return c;
+  }
+  function findLoginUser(loginId, pw) {
+    var idf = String(loginId || "").trim().toLowerCase();
+    var d = digits(idf);
+    for (var i = 0; i < state.users.length; i++) {
+      var u = state.users[i];
+      var byEmail = !!(u.email && u.email.toLowerCase() === idf);
+      var byTel = d.length >= 8 && digits(u.telephone || "") === d;
+      if ((byEmail || byTel) && u.password === pw) return u;
+    }
+    return null;
+  }
+  function freshState() {
+    return {
+      user: null, orders: [], chats: {}, notifications: [], favorites: [],
+      loc: { ville: "", quartier: "" }, cookieChoice: null, cookieChoiceAt: null,
+      users: [], installDismissedAt: 0
+    };
+  }
+  // Compte de test local (en attendant la connexion Firestore) :
+  // test@monartisan.bj / Test@1234 — à retirer quand l'API réelle répondra.
+  function seedDemoUser() {
+    if (!state.users || !state.users.length) {
+      state.users = [{
+        id: "demo-client", role: "client", nom: "DOSSOU", prenom: "Testeur",
+        email: "test@monartisan.bj", telephone: "0197338931", password: "Test@1234",
+        metier: "", ville: "Abomey-Calavi", quartier: "Godomey", createdAt: nowISO()
       }];
       saveState();
     }
   }
-
-  function viewChat(aid) {
-    var a = artisanById(aid);
-    if (!a) return topbar("Message", "#/chats") + emptyState("😕", "Conversation introuvable", "", "#/chats", "Mes messages");
-    ensureChat(a);
-    var msgs = state.chats[aid].map(function (m) {
-      if (m.from === "sys") return '<div class="center"><span class="chip">' + esc(m.text) + "</span></div>";
-      return '<div class="bubble ' + (m.from === "me" ? "me" : "them") + '">' + esc(m.text) + '<span class="time">' + fmtTime(m.time) + "</span></div>";
-    }).join("");
-    return '<div class="chat-wrap">' + topbar(a.nom, a.dispo ? "#/artisan/" + a.id : "#/chats") +
-      '<div class="chat-messages" id="chat-messages">' + msgs + "</div>" +
-      '<form class="chat-bar" id="chat-form" data-artisan="' + a.id + '">' +
-      '<input type="text" name="text" placeholder="Écrivez votre message…" autocomplete="off" aria-label="Votre message">' +
-      '<button type="submit" aria-label="Envoyer">➤</button></form></div>';
-  }
-
-  var AUTO_REPLIES = [
-    "Bien reçu, merci ! Je vérifie mes disponibilités et je vous confirme très vite.",
-    "Vous pouvez m’envoyer une photo du problème, ça m’aidera pour le devis.",
-    "D’accord, je peux passer vous voir pour un premier diagnostic.",
-    "Parfait, je vous prépare une proposition détaillée."
-  ];
-  function artisanAutoReply(a) {
-    ensureChat(a);
-    var msgs = state.chats[a.id];
-    var myCount = msgs.filter(function (m) { return m.from === "me"; }).length;
-    msgs.push({ from: "them", text: AUTO_REPLIES[(myCount - 1) % AUTO_REPLIES.length] || AUTO_REPLIES[0], time: nowISO() });
-    saveState();
-    if (location.hash === "#/chat/" + a.id) { render(); }
-  }
-
-  function viewNotifications() {
-    var items = state.notifications.map(function (n) {
-      var inner = '<div class="row"><div class="avatar" style="background:' + (n.lu ? "#8A96A8" : "#1A3C6E") + ';width:46px;height:46px;font-size:20px">' + esc(n.icon || "•") + "</div>" +
-        '<div class="grow"><p class="art-name" style="font-size:15px">' + esc(n.titre) + "</p>" +
-        '<p class="hint small" style="margin:2px 0 0">' + esc(n.texte) + '</p><p class="hint small" style="margin:2px 0 0">' + fmtDate(n.date) + " · " + fmtTime(n.date) + "</p></div>" +
-        (n.lu ? "" : '<span style="width:10px;height:10px;border-radius:50%;background:var(--red);flex:none"></span>') + "</div>";
-      return n.lien ? '<a class="card list-item" href="' + esc(n.lien) + '" style="text-decoration:none;color:inherit">' + inner + "</a>"
-        : '<div class="card">' + inner + "</div>";
-    }).join("");
-    return topbar("Notifications", "#/home") +
-      '<div class="section">' +
-      (state.notifications.some(function (n) { return !n.lu; }) ? '<button type="button" class="btn btn-outline" data-action="notif-read-all" style="margin-bottom:14px">Tout marquer comme lu</button>' : "") +
-      (state.notifications.length ? items : emptyState("🔔", "Aucune notification", "Vous serez prévenu ici dès qu’un artisan répond à une demande.", "#/home", "Retour à l’accueil")) +
-      "</div>";
-  }
-
-  function viewProfile() {
-    var p = state.profile;
-    var head = '<div class="profile-head">' + avatarHTML((p.prenom + " " + p.nom).trim() || "Mon Artisan") +
-      "<h2 style=\"margin:0\">" + esc(((p.prenom + " " + p.nom).trim()) || "Testeur Mon Artisan") + "</h2>" +
-      '<p class="muted" style="margin:4px 0 0">' + esc(state.session ? (p.email || p.tel || "Compte test") : "Mode invité — connectez-vous pour tester la connexion") + "</p></div>";
-
-    var rows = [
-      ["▤", "Mes commandes", "#/commandes"],
-      ["♡", "Mes favoris", "#/favoris"],
-      ["✉", "Messages", "#/chats"],
-      ["🔔", "Notifications", "#/notifications"],
-      ["🛠", "Passer en mode Artisan", "#/espace-pro"],
-      ["🤝", "Devenir Agent Mon Artisan", "#/espace-pro"],
-      ["⚙", "Paramètres", "#/parametres"],
-      ["🔒", "Politique de confidentialité", "#/legal/confidentialite"],
-      ["📄", "Conditions générales d’utilisation", "#/legal/cgu"]
-    ].map(function (r) {
-      return '<a class="menu-row" href="' + r[2] + '" style="text-decoration:none;color:inherit"><span class="ico">' + r[0] + "</span><span>" + r[1] + '</span><span class="chev">›</span></a>';
-    }).join("");
-
-    return topbar("Profil", "#/home") +
-      '<div class="section">' + head +
-      (state.session
-        ? '<form id="profile-form" class="card" style="margin-top:16px"><h2 style="font-size:17px;margin:0 0 12px">Modifier mon profil</h2>' +
-          '<div class="field"><label for="pf-prenom">Prénom</label><input class="input" id="pf-prenom" name="prenom" value="' + esc(p.prenom) + '"></div>' +
-          '<div class="field"><label for="pf-nom">Nom</label><input class="input" id="pf-nom" name="nom" value="' + esc(p.nom) + '"></div>' +
-          '<div class="field"><label for="pf-tel">Téléphone</label><input class="input" id="pf-tel" name="tel" value="' + esc(p.tel) + '" inputmode="tel"></div>' +
-          '<div class="field"><label for="pf-email">E-mail</label><input class="input" type="email" id="pf-email" name="email" value="' + esc(p.email) + '"></div>' +
-          '<div class="field"><label for="pf-ville">Ville</label><select class="input" id="pf-ville" name="ville">' + villeOptions(p.ville || "") + "</select></div>" +
-          '<button class="btn btn-blue" type="submit">Enregistrer</button></form>'
-        : '<div class="card center" style="margin-top:16px"><p style="margin:0 0 12px">Connectez-vous pour tester l’accès au compte (e-mail ou SMS de démonstration).</p>' +
-          '<a class="btn btn-red" href="#/connexion">Se connecter / S’inscrire</a></div>') +
-      '<div style="margin-top:16px">' + rows + "</div>" +
-      (state.session ? '<button type="button" class="menu-row danger" data-action="logout"><span class="ico">↩</span><span>Déconnexion</span></button>' : "") +
-      '<p class="hint center small">Mon Artisan — version web test 1.0.0<br>Données conservées uniquement sur cet appareil.</p></div>';
-  }
-
-  function viewSettings() {
-    return topbar("Paramètres", "#/profil") +
-      '<div class="section">' +
-      '<div class="card"><div class="switch-row"><span><strong>Notifications</strong><br><span class="hint small">Réponses des artisans, rappels de rendez-vous…</span></span>' +
-      '<label class="switch"><input type="checkbox" id="set-notifs" ' + (state.settings.notifs ? "checked" : "") + '><span class="track"></span></label></div></div>' +
-      '<div class="card"><h2 style="font-size:16px;margin:0 0 6px">Langue</h2><p class="muted small" style="margin:0">Français (d’autres langues du Bénin arrivent dans l’application mobile).</p></div>' +
-      '<a class="menu-row" href="#/legal/confidentialite" style="text-decoration:none;color:inherit"><span class="ico">🔒</span><span>Politique de confidentialité</span><span class="chev">›</span></a>' +
-      '<a class="menu-row" href="#/legal/cgu" style="text-decoration:none;color:inherit"><span class="ico">📄</span><span>Conditions d’utilisation</span><span class="chev">›</span></a>' +
-      '<a class="menu-row" href="#/legal/mentions" style="text-decoration:none;color:inherit"><span class="ico">ℹ</span><span>Mentions légales</span><span class="chev">›</span></a>' +
-      "</div>";
-  }
-
-  function viewLogin() {
-    return topbar("Connexion", "#/profil") +
-      '<div class="section">' +
-      '<div class="center" style="padding:14px 0 6px"><div class="avatar" style="width:76px;height:76px;font-size:26px;margin:0 auto 10px;background:var(--blue)">MA</div>' +
-      '<h2 style="margin:0">Bienvenue sur Mon Artisan</h2><p class="muted small">Version test iPhone — aucun e-mail ni SMS réel n’est envoyé.</p></div>' +
-      '<div class="segmented" style="margin:14px 0"><button type="button" class="active" data-action="login-mode" data-val="email">E-mail</button>' +
-      '<button type="button" data-action="login-mode" data-val="sms">SMS (test)</button></div>' +
-      '<div id="login-zone"></div></div>';
-  }
-
-  function loginFormHTML(mode) {
-    if (mode === "sms") {
-      return '<form id="login-sms-form" class="card"><div class="field"><label for="li-tel">Numéro de téléphone</label>' +
-        '<input class="input" id="li-tel" name="tel" type="tel" inputmode="tel" value="+229 " placeholder="+229 97 00 00 00"></div>' +
-        '<button class="btn btn-red" type="submit">Recevoir le code (test)</button>' +
-        '<div id="otp-zone" hidden><div class="test-strip" style="margin:14px 0 0">🧪 Code de démonstration : <strong>' + esc(CONFIG.demoOtpCode || "1234") + "</strong> (aucun SMS réel envoyé)</div>" +
-        '<div class="field" style="margin-top:14px"><label for="li-code">Code reçu</label>' +
-        '<input class="input" id="li-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="1234"></div>' +
-        '<button class="btn btn-blue" type="button" data-action="otp-verify">Vérifier et se connecter</button></div>' +
-        '<p class="err" id="login-err" hidden></p></form>';
-    }
-    return '<form id="login-email-form" class="card">' +
-      '<div class="field"><label for="li-email">Adresse e-mail</label>' +
-      '<input class="input" id="li-email" name="email" type="email" autocomplete="email" placeholder="vous@exemple.com"></div>' +
-      '<div class="field"><label for="li-pass">Mot de passe</label>' +
-      '<input class="input" id="li-pass" name="password" type="password" autocomplete="current-password" placeholder="6 caractères minimum"></div>' +
-      '<p class="err" id="login-err" hidden></p>' +
-      '<button class="btn btn-red" type="submit">Se connecter / Créer un compte test</button>' +
-      '<p class="hint center small">Comme dans l’app mobile : e-mail + mot de passe (compte de démonstration sur cet appareil).</p></form>';
-  }
-
-  function viewEspacePro() {
-    return topbar("Espace professionnels", "#/profil") +
-      '<div class="section">' +
-      '<div class="card"><h2 style="font-size:18px;margin:0 0 8px">🛠 Mode Artisan</h2>' +
-      '<p style="margin:0 0 10px">Dans l’application mobile, l’artisan complète son profil (métier, diplôme, CIP, photos d’atelier), reçoit des demandes, envoie des devis et est payé en sécurité.</p>' +
-      '<div class="kv"><span class="k">Prestations initiales</span><span class="v">10 offertes</span></div>' +
-      '<div class="kv"><span class="k">Recharge</span><span class="v">10 prestations · 1 000 FCFA</span></div>' +
-      '<div class="kv"><span class="k">Commission plateforme</span><span class="v">10 %</span></div>' +
-      '<p class="hint small">Cette PWA de secours pour iPhone est centrée sur le parcours client et testeur. L’espace artisan complet reste dans l’app Android (et bientôt iOS).</p></div>' +
-      '<div class="card"><h2 style="font-size:18px;margin:0 0 8px">🤝 Agent Mon Artisan</h2>' +
-      '<p style="margin:0">Les agents accompagnent les artisans sur le terrain (inscription, vérification des pièces, paiements) et suivent leurs clients. Vous êtes intéressé ? Signalez-le dans le groupe de test WhatsApp, l’équipe vous recontacte.</p></div>' +
-      '<a class="btn btn-blue" href="#/home">Retour à l’accueil</a></div>';
-  }
-
-  function viewLegal(kind) {
-    var titles = { confidentialite: "Politique de confidentialité", cgu: "Conditions générales d’utilisation", mentions: "Mentions légales" };
-    var bodies = {
-      confidentialite:
-        "<h3>Données que nous traitons</h3><p>Compte (nom, téléphone, e-mail), localisation que vous partagez volontairement pour une intervention, photos jointes à une demande, historique de commandes et avis.</p>" +
-        "<h3>À quoi elles servent</h3><p>Mettre le client en relation avec l’artisan choisi, organiser l’intervention, sécuriser le paiement (séquestre FedaPay) et lutter contre la fraude.</p>" +
-        "<h3>Partage</h3><p>Seules les informations nécessaires à votre demande sont transmises à l’artisan concerné. Aucune donnée n’est vendue.</p>" +
-        "<h3>Vos droits</h3><p>Vous pouvez demander l’accès, la rectification ou la suppression de vos données auprès de l’équipe Mon Artisan, conformément au Code du numérique du Bénin et aux orientations de l’APDP.</p>",
-      cgu:
-        "<h3>Objet du service</h3><p>Mon Artisan met en relation des clients et des artisans indépendants au Bénin. L’artisan reste seul responsable de la qualité et de la sécurité de la prestation.</p>" +
-        "<h3>Prix et paiement</h3><p>Le prix est convenu entre le client et l’artisan (devis). En production, le paiement passe par FedaPay et est bloqué en sécurité jusqu’à la validation de la prestation par le client (libération au plus tard sous 7 jours). La commission de la plateforme est de 10 %.</p>" +
-        "<h3>Annulation</h3><p>Une commande peut être annulée tant que la prestation n’a pas démarré. Les frais éventuellement engagés (déplacement, diagnostic) suivent les conditions affichées dans l’application.</p>" +
-        "<h3>Avis et contenu</h3><p>Les avis publiés doivent décrire une expérience réelle. Mon Artisan peut retirer tout contenu manifestement abusif.</p>",
-      mentions:
-        "<h3>Éditeur</h3><p>Mon Artisan — plateforme de mise en relation entre clients et artisans au Bénin.</p>" +
-        "<h3>Version présentée</h3><p>Ceci est la <strong>version web de test pour iPhone</strong> (PWA), destinée aux testeurs en attendant l’application iOS. Les artisans affichés sont des exemples de démonstration et les demandes restent sur l’appareil du testeur.</p>" +
-        "<h3>Propriété intellectuelle</h3><p>La marque, les textes et les logos Mon Artisan sont protégés. Toute reproduction sans autorisation est interdite.</p>"
-    };
-    return topbar(titles[kind] || "Informations légales", "#/profil") +
-      '<div class="section"><div class="card">' + (bodies[kind] || bodies.mentions) +
-      '<p class="hint small">Résumé pour la phase de test — les textes officiels complets sont ceux publiés dans l’application mobile.</p></div></div>';
-  }
-
-  function viewOrderSuccessMount(id) { return viewOrderSuccess(id); }
-
-  /* ---------------- Routeur ---------------- */
-  var loginMode = "email";
-  var viewEl = null;
-
-  function parseHash() {
-    var raw = (location.hash || "#/home").replace(/^#\/?/, "");
-    var qIndex = raw.indexOf("?");
-    var path = qIndex > -1 ? raw.slice(0, qIndex) : raw;
-    var query = {};
-    if (qIndex > -1) {
-      new URLSearchParams(raw.slice(qIndex + 1)).forEach(function (v, k) { query[k] = v; });
-    }
-    var parts = path.split("/").filter(Boolean).map(function (s) {
-      try { return decodeURIComponent(s); } catch (e) { return s; }
+  function fillQuartiers(sel, ville) {
+    if (!sel) return;
+    var cur = sel.value;
+    var list = (ville && DATA.villes[ville]) || [];
+    var html = '<option value="">' + (list.length ? "Sélectionner votre quartier" : "Sélectionnez d'abord une ville") + "</option>";
+    list.forEach(function (q) {
+      html += '<option value="' + esc(q) + '"' + (q === cur ? " selected" : "") + ">" + esc(q) + "</option>";
     });
-    return { parts: parts, query: query };
+    sel.innerHTML = html;
   }
-
-  function routeNameForTab(parts) {
-    if (!parts.length || parts[0] === "home") return "home";
-    if (["recherche", "resultats", "categories", "categorie", "artisan"].indexOf(parts[0]) > -1) return "search";
-    if (["commandes", "commande"].indexOf(parts[0]) > -1) return "orders";
-    if (["chats", "chat"].indexOf(parts[0]) > -1) return "chats";
-    if (["profil", "parametres", "connexion", "espace-pro", "legal", "favoris"].indexOf(parts[0]) > -1) return "profile";
-    return "";
-  }
-
-  function updateBadges() {
-    var active = state.orders.filter(function (o) { return o.statut === "en_attente"; }).length;
-    var unread = state.notifications.filter(function (n) { return !n.lu; }).length;
-    var bo = $("#badge-orders"), bc = $("#badge-chats");
-    if (bo) { bo.hidden = !active; bo.textContent = active; }
-    if (bc) { bc.hidden = !unread; bc.textContent = unread; }
-  }
-
-  function render() {
-    var parsed = parseHash();
-    var p = parsed.parts, q = parsed.query;
-    var html = "";
-    var head0 = p[0] || "home";
-
-    if (head0 === "home") html = viewHome();
-    else if (head0 === "categories") html = viewCategories();
-    else if (head0 === "categorie") html = viewCategory(p[1] || "");
-    else if (head0 === "recherche") html = viewSearch(q);
-    else if (head0 === "resultats") html = viewResults(q);
-    else if (head0 === "artisan") html = viewArtisan(p[1]);
-    else if (head0 === "commande-nouvelle") html = viewOrderNew(q);
-    else if (head0 === "commandes") html = viewOrders();
-    else if (head0 === "commande") html = viewOrder(p[1]);
-    else if (head0 === "commande-envoyee") html = viewOrderSuccessMount(p[1]);
-    else if (head0 === "favoris") html = viewFavorites();
-    else if (head0 === "chats") html = viewChats();
-    else if (head0 === "chat") html = viewChat(p[1]);
-    else if (head0 === "notifications") html = viewNotifications();
-    else if (head0 === "profil") html = viewProfile();
-    else if (head0 === "parametres") html = viewSettings();
-    else if (head0 === "connexion") html = viewLogin();
-    else if (head0 === "espace-pro") html = viewEspacePro();
-    else if (head0 === "legal") html = viewLegal(p[1] || "mentions");
-    else html = viewHome();
-
-    viewEl.innerHTML = html;
-    viewEl.scrollTop = 0;
-
-    var tab = routeNameForTab(p);
-    $$(".tab").forEach(function (t) { t.classList.toggle("active", t.getAttribute("data-route") === tab); });
-    updateBadges();
-
-    if (head0 === "commande" && q.payment) {
-      var payStatus = q.payment, payOid = p[1];
-      if (payStatus === "approved") {
-        state.orders.forEach(function (oo) { if (oo.id === payOid) oo.paiementStatut = "bloque"; });
-        saveState();
-      }
-      var toastKey = "maPayToast:" + payOid + ":" + payStatus;
-      try {
-        if (!sessionStorage.getItem(toastKey)) {
-          sessionStorage.setItem(toastKey, "1");
-          setTimeout(function () {
-            toast(payStatus === "approved" ? "Paiement confirmé ✓ (bloqué en sécurité jusqu’à votre validation)" : "Paiement non terminé (statut : " + payStatus + ")");
-          }, 250);
-        }
-      } catch (e) {}
+  function updateBadges() { render(); }
+  function searchResultsHTML() {
+    if (!searchCtx) return "";
+    var res = filterArtisans(searchCtx);
+    if (!res.length) {
+      return emptyCenter("search_off", "Aucun artisan trouvé", "Essayez d'élargir le rayon de recherche ou de modifier vos filtres.");
     }
-    if (head0 === "connexion") {
-      var zone = $("#login-zone");
-      if (zone) zone.innerHTML = loginFormHTML(loginMode);
-    }
-    if (head0 === "chat") {
-      var box = $("#chat-messages");
-      if (box) box.scrollTop = box.scrollHeight;
-    }
+    return res.map(artisanCard).join("");
   }
-
-  function navigate(hash) { location.hash = hash; }
-
-  /* ---------------- Modales ---------------- */
-  var pendingConfirm = null;
-  function openModal(html) {
-    $("#modal-root").innerHTML = '<div class="overlay" data-action="overlay"><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>' + html + "</div></div>";
+  var VILLE_COORDS = {
+    "Cotonou": [6.37, 2.43], "Abomey-Calavi": [6.45, 2.35], "Allada": [6.67, 2.15], "Kpomassè": [6.72, 1.98],
+    "Ouidah": [6.38, 2.08], "Sô-Ava": [6.45, 2.40], "Toffo": [6.87, 2.06], "Tori-Bossito": [6.74, 2.18],
+    "Zè": [6.92, 2.26], "Porto-Novo": [6.50, 2.61], "Adjarra": [6.55, 2.68], "Adjohoun": [6.70, 2.48],
+    "Akpro-Missérété": [6.59, 2.43], "Avrankou": [6.55, 2.63], "Bonou": [6.72, 2.68], "Dangbo": [6.55, 2.60],
+    "Sèmè-Kpodji": [6.38, 2.58], "Adja-Ouèrè": [6.99, 2.39], "Ifangni": [6.65, 2.67], "Kétou": [7.36, 2.60],
+    "Pobè": [7.00, 2.67], "Sakété": [6.74, 2.66], "Abomey": [7.18, 1.99], "Agbangnizoun": [7.43, 1.83],
+    "Bohicon": [7.18, 2.05], "Covè": [7.23, 2.02], "Djidja": [7.32, 1.96], "Ouinhi": [7.16, 2.30],
+    "Zagnanado": [7.26, 2.02], "Za-Kpota": [7.22, 2.00], "Zogbodomey": [7.11, 1.93], "Bantè": [8.43, 1.87],
+    "Dassa-Zoumè": [7.75, 2.19], "Glazoué": [8.00, 2.23], "Ouèssè": [8.25, 2.42], "Savalou": [7.93, 1.97],
+    "Savè": [8.03, 2.49], "Athiémé": [6.58, 1.67], "Bopa": [6.60, 1.93], "Comè": [6.43, 1.88],
+    "Grand-Popo": [6.28, 1.78], "Houéyogbé": [6.54, 1.81], "Lokossa": [6.72, 1.72], "Aplahoué": [6.95, 1.70],
+    "Djakotomey": [6.73, 1.95], "Dogbo": [6.87, 1.78], "Klouékanmè": [6.98, 1.85], "Lalo": [7.10, 1.84],
+    "Toviklin": [6.85, 1.80], "Parakou": [9.35, 2.63], "Bembèrèkè": [9.81, 2.67], "Kalalé": [10.30, 3.40],
+    "N'Dali": [9.06, 2.44], "Nikki": [9.94, 3.21], "Pèrèrè": [9.48, 2.99], "Sinendé": [10.13, 2.95],
+    "Tchaourou": [8.89, 2.60], "Banikoara": [11.30, 2.42], "Gogounou": [10.84, 2.86], "Kandi": [11.14, 2.94],
+    "Karimama": [12.06, 3.19], "Malanville": [11.87, 3.38], "Ségbana": [10.70, 3.16], "Natitingou": [10.31, 1.38],
+    "Boukoumbé": [10.15, 1.11], "Cobly": [10.60, 1.10], "Copargo": [9.88, 1.63], "Djougou": [9.71, 1.67],
+    "Kérou": [10.89, 1.47], "Kouandé": [10.34, 1.69], "Matéri": [10.45, 1.06], "Péhunco": [10.23, 1.99],
+    "Tanguiéta": [10.62, 1.27], "Toukountouna": [10.40, 1.28], "Bassila": [9.32, 1.66], "Ouaké": [9.53, 1.80]
+  };
+  function nearestVille(lat, lng) {
+    var best = "Cotonou", bestD = Infinity;
+    Object.keys(VILLE_COORDS).forEach(function (v) {
+      var c = VILLE_COORDS[v];
+      var d = (c[0] - lat) * (c[0] - lat) + (c[1] - lng) * (c[1] - lng);
+      if (d < bestD) { bestD = d; best = v; }
+    });
+    var qs = DATA.villes[best] || [];
+    return { ville: best, quartier: qs.length ? qs[0] : "" };
   }
-  function closeModal() { $("#modal-root").innerHTML = ""; pendingConfirm = null; }
-  function confirmModal(titre, texte, okLabel, actionVal) {
-    openModal("<h2>" + esc(titre) + "</h2><p>" + esc(texte) + "</p>" +
-      '<div class="btn-row"><button type="button" class="btn btn-outline" data-action="close-modal">Annuler</button>' +
-      '<button type="button" class="btn btn-red" data-action="confirm-yes" data-val="' + esc(actionVal) + '">' + esc(okLabel) + "</button></div>");
-  }
-
-  /* ---------------- Installation PWA (iPhone Safari) ---------------- */
-  var deferredInstall = null;
-  window.addEventListener("beforeinstallprompt", function (e) {
-    e.preventDefault();
-    deferredInstall = e;
-    showInstallBanner();
-  });
-  function isStandalone() {
-    return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
-  }
-  function isIOS() {
-    var ua = navigator.userAgent || "";
-    return /iphone|ipad|ipod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  }
-  function installDismissedRecently() {
-    return state.installDismissedAt && (Date.now() - state.installDismissedAt) < 7 * 24 * 3600 * 1000;
-  }
-  function showInstallBanner() {
-    var banner = $("#install-banner");
-    if (!banner || isStandalone() || installDismissedRecently()) { if (banner) banner.hidden = true; return; }
-    if (!isIOS() && !deferredInstall) { banner.hidden = true; return; }
-    banner.hidden = false;
-    banner.innerHTML = '<span style="font-size:22px">📱</span><span class="grow"><strong>Installez Mon Artisan</strong><br><span style="opacity:.85;font-size:13px">Comme une vraie application, directement sur votre écran d’accueil.</span></span>' +
-      '<button type="button" data-action="install-open">Installer</button>' +
-      '<button type="button" class="close" data-action="install-close" aria-label="Fermer">✕</button>';
-  }
-  function openInstallModal() {
-    if (deferredInstall) {
-      deferredInstall.prompt();
-      deferredInstall.userChoice.then(function () { deferredInstall = null; showInstallBanner(); });
+  function geolocate(cb) {
+    if (!navigator.geolocation) {
+      toast("La localisation n'est pas disponible sur cet appareil.", "error");
       return;
     }
-    openModal("<h2>Installer Mon Artisan sur iPhone</h2>" +
-      "<p>Dans <strong>Safari</strong> (sur votre iPhone) :</p>" +
-      '<ol class="steps">' +
-      "<li>Touchez le bouton <strong>Partager</strong> (<span aria-hidden=\"true\">⬆️</span>) en bas de l’écran.</li>" +
-      "<li>Faites défiler, puis touchez <strong>« Sur l’écran d’accueil »</strong>.</li>" +
-      "<li>Touchez <strong>« Ajouter »</strong> : l’icône Mon Artisan apparaît sur votre écran d’accueil, comme l’application.</li></ol>" +
-      "<p>Ensuite, ouvrez Mon Artisan depuis cette icône : elle se lance en plein écran, même sans connexion.</p>" +
-      '<button type="button" class="btn btn-blue" data-action="close-modal">Compris</button>');
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      var near = nearestVille(pos.coords.latitude, pos.coords.longitude);
+      cb({ ville: near.ville, quartier: near.quartier, lat: pos.coords.latitude, lng: pos.coords.longitude });
+    }, function () {
+      toast("Impossible de détecter votre position. Vérifiez les autorisations de localisation.", "error");
+    }, { timeout: 10000, maximumAge: 60000 });
   }
 
-  /* ---------------- Événements ---------------- */
+  /* ---------- Avis de l'artisan (ArtisanReviewsScreen Flutter : placeholder) ---------- */
+  function viewArtisanReviews(id) {
+    return appBarBack("Avis de l'artisan", "#/artisan/" + encodeURIComponent(id || "")) +
+      '<div class="scr" style="display:grid;place-items:center;align-content:center;min-height:50%">' +
+      '<p class="body-l center">Les avis seront affichés ici.</p></div>';
+  }
+
+  /* ---------- Gestionnaires complémentaires ---------- */
+  Object.assign(clickHandlers, {
+    "toggle-pass": function (btn) {
+      var input = document.getElementById(btn.getAttribute("data-target"));
+      if (!input) return;
+      var wasPassword = input.type === "password";
+      input.type = wasPassword ? "text" : "password";
+      btn.innerHTML = mi(wasPassword ? "visibility" : "visibility_off", 24, "#3C3C41");
+    },
+    "home-menu": function (btn, e) {
+      e.stopPropagation();
+      var m = document.getElementById("home-menu");
+      if (m) m.hidden = !m.hidden;
+    },
+    "menu-go": function (btn) {
+      var m = document.getElementById("home-menu");
+      if (m) m.hidden = true;
+      var v = btn.getAttribute("data-val");
+      if (v === "edit-profile") location.hash = "#/edit-profile";
+      else if (v === "orders") location.hash = "#/commandes";
+      else if (v === "settings") location.hash = "#/settings";
+      else if (v === "logout") openLogoutDialog();
+      else if (v === "artisan-home") toast("Mode Artisan : cette version web est destinée aux clients. Son espace arrive bientôt.");
+    },
+    "open-adv-search": function () { openAdvancedSearch(); },
+    "open-search-filters": function () { openSearchFilters(); },
+    "chip-remove-ville": function () {
+      var p2 = Object.assign({}, parseRoute(location.hash).params);
+      delete p2.ville; delete p2.quartier;
+      location.hash = buildSearchHash(p2);
+    },
+    "chip-remove-quartier": function () {
+      var p2 = Object.assign({}, parseRoute(location.hash).params);
+      delete p2.quartier;
+      location.hash = buildSearchHash(p2);
+    },
+    "search-sort": function (btn) { searchSort = btn.getAttribute("data-val"); render(); },
+    "search-widen": function () {
+      var p2 = Object.assign({}, parseRoute(location.hash).params);
+      var r = Number(p2.rayon) || 50;
+      if (r >= 50) { delete p2.ville; delete p2.quartier; }
+      p2.rayon = "50";
+      location.hash = buildSearchHash(p2);
+    },
+    "search-my-location": function () {
+      geolocate(function (pos) {
+        var p2 = Object.assign({}, parseRoute(location.hash).params);
+        p2.ville = pos.ville; p2.quartier = pos.quartier;
+        location.hash = buildSearchHash(p2);
+        toast("Position détectée : " + pos.ville + (pos.quartier ? " - " + pos.quartier : ""));
+      });
+    },
+    "allcat-clear": function () {
+      var inp = document.getElementById("allcat-q");
+      if (inp) { inp.value = ""; inp.focus(); }
+      refreshAllCat("");
+    },
+    "artisan-reviews": function () {
+      var id = parseRoute(location.hash).seg[1] || "";
+      location.hash = "#/artisan/" + encodeURIComponent(id) + "/avis";
+    },
+    "sheet-backdrop": function (el, e) { if (e.target === el) closeSheet(); },
+    "adv-reset": function () { openAdvancedSearch(); },
+    "search-reset": function () {
+      closeSheet();
+      var p2 = Object.assign({}, searchCtx || {});
+      p2.ville = ""; p2.quartier = ""; p2.rayon = "50";
+      location.hash = buildSearchHash(p2);
+    }
+  });
   document.addEventListener("click", function (e) {
-    var tab = e.target.closest(".tab");
-    if (tab) {
-      var r = tab.getAttribute("data-route");
-      var map = { home: "#/home", search: "#/recherche", orders: "#/commandes", chats: "#/chats", profile: "#/profil" };
-      if (location.hash === map[r]) render(); else navigate(map[r]);
-      return;
-    }
-    var el = e.target.closest("[data-action]");
-    if (!el) return;
-    var action = el.getAttribute("data-action");
-
-    if (action === "overlay") { if (e.target === el) closeModal(); return; }
-    if (action === "close-modal") { closeModal(); return; }
-    if (action === "confirm-yes") {
-      var kind = el.getAttribute("data-val");
-      closeModal();
-      if (kind === "logout") {
-        state.session = false; saveState(); render();
-        toast("Vous êtes déconnecté. À bientôt !");
-      } else if (kind && kind.indexOf("cancel:") === 0) {
-        var oid = kind.slice(7);
-        state.orders.forEach(function (o) { if (o.id === oid) o.statut = "annulee"; });
-        saveState(); render(); toast("Commande annulée.");
-        addNotif("⚠", "Commande annulée", "Votre demande a été annulée dans la version test.", "#/commandes");
-      }
-      return;
-    }
-    if (action === "install-open") { openInstallModal(); return; }
-    if (action === "install-close") {
-      state.installDismissedAt = Date.now(); saveState();
-      var b = $("#install-banner"); if (b) b.hidden = true;
-      return;
-    }
-    if (action === "pay-fedapay") {
-      var payId = el.getAttribute("data-id");
-      var payOrder = null;
-      state.orders.forEach(function (oo) { if (oo.id === payId) payOrder = oo; });
-      if (!payOrder) return;
-      try { localStorage.setItem("monartisanPwa.pendingOrder", payId); } catch (e) {}
-      el.disabled = true; el.textContent = "Connexion à FedaPay…";
-      fetch("api/fedapay-initiate.php", {
-        method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        body: JSON.stringify({
-          montant: payOrder.montant, commandeId: payOrder.id,
-          clientNom: payOrder.clientNom || (((state.profile.prenom + " " + state.profile.nom) || "").trim()),
-          clientTelephone: payOrder.clientTelephone || state.profile.tel || "",
-          clientEmail: state.profile.email || ""
-        })
-      }).then(function (r) { return r.json(); }).then(function (d) {
-        if (d && d.ok && d.paymentUrl) { location.href = d.paymentUrl; }
-        else { toast("Paiement impossible : " + ((d && d.error) || "réseau")); render(); }
-      }).catch(function () { toast("Paiement impossible : serveur injoignable"); render(); });
-      return;
-    }
-    if (action === "fav") {
-      e.preventDefault(); e.stopPropagation();
-      var id = el.getAttribute("data-id");
-      var i = state.favorites.indexOf(id);
-      if (i > -1) { state.favorites.splice(i, 1); toast("Retiré des favoris"); }
-      else { state.favorites.push(id); toast("Ajouté aux favoris ♥"); }
-      saveState(); render();
-      return;
-    }
-    if (action === "orders-filter") {
-      ordersFilter = el.getAttribute("data-val");
-      render();
-      return;
-    }
-    if (action === "order-type") {
-      $$("#order-type-seg button").forEach(function (b) { b.classList.toggle("active", b === el); });
-      var inp = $("#order-type"); if (inp) inp.value = el.getAttribute("data-val");
-      return;
-    }
-    if (action === "sim-status") {
-      var val = el.getAttribute("data-val");
-      var parts = parseHash().parts;
-      state.orders.forEach(function (o) {
-        if (o.id === parts[1]) {
-          o.statut = val;
-          if (val === "terminee") o.paiementStatut = "bloque";
-        }
-      });
-      saveState(); render();
-      toast(val === "terminee" ? "Prestation marquée comme terminée (test)" : "L’artisan a accepté (test)");
-      addNotif("✔", val === "terminee" ? "Prestation terminée" : "Artisan disponible",
-        val === "terminee" ? "Validez la prestation si tout est correct, puis notez l’artisan." : "L’artisan a confirmé votre demande (simulation test).",
-        "#/commande/" + parts[1]);
-      return;
-    }
-    if (action === "cancel-order") {
-      var pp = parseHash().parts;
-      confirmModal("Annuler cette commande ?", "L’artisan ne recevra plus votre demande. Dans la version test, la commande est simplement marquée « Annulée » sur cet appareil.", "Oui, annuler", "cancel:" + pp[1]);
-      return;
-    }
-    if (action === "rate") {
-      var n = Number(el.getAttribute("data-val"));
-      var po = parseHash().parts;
-      state.orders.forEach(function (o) { if (o.id === po[1]) o.noteClient = n; });
-      saveState(); render();
-      return;
-    }
-    if (action === "rate-save") {
-      var pp2 = parseHash().parts;
-      var cmt = $("#rate-comment");
-      if (cmt) state.orders.forEach(function (o) { if (o.id === pp2[1]) o.commentaireClient = cmt.value.trim(); });
-      state.orders.forEach(function (o) { if (o.id === pp2[1] && o.statut === "terminee") o.statut = "validee"; });
-      saveState(); render();
-      toast("Merci ! Avis enregistré ♥");
-      return;
-    }
-    if (action === "notif-read-all") {
-      state.notifications.forEach(function (n) { n.lu = true; });
-      saveState(); render(); updateBadges();
-      return;
-    }
-    if (action === "logout") {
-      confirmModal("Se déconnecter ?", "Votre session de test sera fermée sur cet appareil. Vos commandes de test resteront dans l’historique local.", "Se déconnecter", "logout");
-      return;
-    }
-    if (action === "login-mode") {
-      loginMode = el.getAttribute("data-val");
-      $$("[data-action='login-mode']").forEach(function (b) { b.classList.toggle("active", b === el); });
-      var zone = $("#login-zone");
-      if (zone) zone.innerHTML = loginFormHTML(loginMode);
-      return;
-    }
-    if (action === "otp-verify") {
-      var codeInput = $("#li-code");
-      var telInput = $("#li-tel");
-      var err = $("#login-err");
-      var code = codeInput ? codeInput.value.trim() : "";
-      if (code !== (CONFIG.demoOtpCode || "1234")) {
-        if (err) { err.hidden = false; err.textContent = "Code incorrect. Dans la version test, utilisez le code affiché ci-dessus."; }
-        return;
-      }
-      state.session = true;
-      if (telInput && telInput.value.trim()) state.profile.tel = telInput.value.trim();
-      if (!state.profile.prenom) state.profile.prenom = "Testeur";
-      saveState();
-      toast("Connexion réussie — bienvenue !");
-      navigate("#/home");
-      return;
-    }
+    var m = document.getElementById("home-menu");
+    if (m && !m.hidden && !(e.target.closest && e.target.closest(".popup-wrap"))) m.hidden = true;
   });
 
-  document.addEventListener("change", function (e) {
-    if (e.target.id === "sf-ville") {
-      var q = $("#sf-quartier");
-      if (q) q.innerHTML = quartierOptions(e.target.value);
-    }
-    if (e.target.id === "set-notifs") {
-      state.settings.notifs = e.target.checked; saveState();
-      toast(e.target.checked ? "Notifications activées" : "Notifications désactivées");
-    }
-    if (e.target.id === "of-photos") {
-      var preview = $("#photo-preview");
-      if (!preview) return;
-      preview.innerHTML = "";
-      var files = Array.prototype.slice.call(e.target.files || []);
-      if (files.length > 3) { toast("3 photos maximum"); files = files.slice(0, 3); }
-      files.forEach(function (f) {
-        var img = document.createElement("img");
-        img.className = "photo-thumb"; img.alt = "Photo jointe";
-        img.src = URL.createObjectURL(f);
-        preview.appendChild(img);
-      });
-    }
-  });
 
-  document.addEventListener("input", function (e) {
-    if (e.target.id === "sf-rayon") {
-      var v = $("#rayon-val"); if (v) v.textContent = e.target.value + " km";
-    }
-    if (e.target.id === "of-montant") {
-      var zone = $("#montant-resume");
-      if (!zone) return;
-      var m = Number(e.target.value) || 0;
-      if (!m) { zone.innerHTML = ""; return; }
-      zone.innerHTML = '<div class="card" style="background:var(--info-bg);border-color:#C6D4E8">' +
-        '<div class="kv"><span class="k">Commission Mon Artisan (10 %)</span><span class="v">' + fmtFCFA(m * COMMISSION_RATE) + "</span></div>" +
-        '<div class="kv"><span class="k">Revenu de l’artisan</span><span class="v">' + fmtFCFA(m * (1 - COMMISSION_RATE)) + "</span></div></div>";
-    }
-  });
-
-  document.addEventListener("submit", function (e) {
-    var form = e.target;
-
-    if (form.id === "home-search") {
-      e.preventDefault();
-      var q = form.querySelector("[name=q]").value.trim();
-      navigate(q ? "#/resultats?metier=" + encodeURIComponent(q) : "#/recherche");
-      return;
-    }
-    if (form.id === "search-form") {
-      e.preventDefault();
-      var p = new URLSearchParams();
-      ["metier", "categorie", "ville", "quartier"].forEach(function (k) {
-        var v = form.elements[k] ? form.elements[k].value.trim() : "";
-        if (v) p.set(k, v);
-      });
-      var rayon = form.elements["rayon"].value;
-      if (rayon) p.set("rayon", rayon);
-      if (form.elements["dispo"].checked) p.set("dispo", "1");
-      navigate("#/resultats?" + p.toString());
-      return;
-    }
-    if (form.id === "order-form") {
-      e.preventDefault();
-      var a = artisanById(form.getAttribute("data-artisan"));
-      var titre = form.elements["titre"].value.trim();
-      var desc = form.elements["description"].value.trim();
-      var err = $("#order-err");
-      if (!a || !titre || !desc) {
-        if (err) { err.hidden = false; err.textContent = "Merci de remplir le titre et la description de votre demande."; }
-        return;
+  // Mode démo uniquement (API indisponible) : l'artisan "répond" après quelques
+  // secondes pour permettre de tester tout le parcours sur l'appareil.
+  // Quand l'API Firestore répond, les statuts viennent du serveur (aucune simulation).
+  function simulateDemoOrders() {
+    if (API_AVAILABLE) return;
+    var now = Date.now(), changed = false;
+    state.orders.forEach(function (o) {
+      if (o.statut === "en_attente" && o.createdAt && now - new Date(o.createdAt).getTime() > 15000) {
+        o.statut = "acceptee";
+        changed = true;
+        setTimeout(function () {
+          var a = artisanById(o.artisanId);
+          addNotif("Demande acceptée", (a ? a.nom : "L'artisan") + " a accepté votre commande et se prépare à intervenir.", "#/commande/" + o.id, "check_circle");
+        }, 400);
       }
-      var montant = Number(form.elements["montant"].value) || 0;
-      if (API_AVAILABLE) {
-        var payload = {
-          artisanId: a.id, titre: titre, description: desc,
-          typeCommande: form.elements["typeCommande"].value,
-          ville: form.elements["ville"].value, quartier: form.elements["quartier"].value.trim(),
-          adresse: form.elements["adresse"].value.trim(),
-          dateIntervention: form.elements["date"].value, heureIntervention: form.elements["heure"].value,
-          montant: montant,
-          clientNom: form.elements["clientNom"].value.trim(),
-          clientTelephone: form.elements["clientTelephone"].value.trim()
-        };
-        fetch("api/commandes.php", {
-          method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/json" },
-          body: JSON.stringify(payload)
-        }).then(function (r) { return r.json(); }).then(function (data) {
-          if (!data || !data.ok || !data.order) { throw new Error((data && data.error) || "Création refusée par le serveur"); }
-          var ro = data.order;
-          state.orders.unshift({
-            id: ro.id, artisanId: a.id, titre: ro.titre, description: ro.description,
-            typeCommande: ro.typeCommande, ville: ro.ville, quartier: ro.quartier, adresse: ro.adresse || "",
-            date: payload.dateIntervention, heure: payload.heureIntervention,
-            montant: ro.montant || montant, commission: ro.commission || 0, montantArtisan: ro.montantArtisan || 0,
-            statut: ro.statut || "en_attente", paiementStatut: ro.paiementStatut || "en_attente",
-            photos: [], createdAt: ro.createdAt || nowISO(),
-            clientNom: payload.clientNom, clientTelephone: payload.clientTelephone,
-            noteClient: 0, commentaireClient: ""
-          });
-          saveState();
-          addNotif("▤", "Demande envoyée", "Votre demande « " + titre + " » a été envoyée à " + a.nom + ".", "#/commande/" + ro.id);
-          navigate("#/commande-envoyee/" + ro.id);
-        }).catch(function (e2) {
-          if (err) { err.hidden = false; err.textContent = "Impossible d’enregistrer votre demande dans la base Mon Artisan (" + (e2.message || "réseau") + "). Vérifiez votre connexion puis réessayez."; }
-        });
-        return;
-      }
-      var photos = [];
-      var pf = form.elements["photos"];
-      if (pf && pf.files) Array.prototype.forEach.call(pf.files, function (f) { photos.push(f.name); });
-      var order = {
-        id: "cmd-" + Date.now(),
-        artisanId: a.id,
-        titre: titre,
-        description: desc,
-        typeCommande: form.elements["typeCommande"].value,
-        ville: form.elements["ville"].value,
-        quartier: form.elements["quartier"].value.trim(),
-        adresse: form.elements["adresse"].value.trim(),
-        date: form.elements["date"].value,
-        heure: form.elements["heure"].value,
-        montant: montant || null,
-        commission: montant ? Math.round(montant * COMMISSION_RATE) : null,
-        montantArtisan: montant ? Math.round(montant * (1 - COMMISSION_RATE)) : null,
-        statut: "en_attente",
-        paiementStatut: "en_attente",
-        photos: photos.slice(0, 3),
-        createdAt: nowISO(),
-        noteClient: 0,
-        commentaireClient: ""
-      };
-      state.orders.unshift(order);
-      if (!state.chats[a.id]) {
-        state.chats[a.id] = [{ from: "sys", text: "Votre demande a été envoyée à " + a.nom, time: nowISO() }];
-      }
-      saveState();
-      addNotif("▤", "Demande envoyée", "Votre demande « " + titre + " » a été envoyée à " + a.nom + " (test).", "#/commande/" + order.id);
-      navigate("#/commande-envoyee/" + order.id);
-      return;
-    }
-    if (form.id === "chat-form") {
-      e.preventDefault();
-      var aa = artisanById(form.getAttribute("data-artisan"));
-      var input = form.querySelector("[name=text]");
-      var text = input.value.trim();
-      if (!aa || !text) return;
-      ensureChat(aa);
-      state.chats[aa.id].push({ from: "me", text: text, time: nowISO() });
-      saveState();
-      input.value = "";
-      render();
-      setTimeout(function () { artisanAutoReply(aa); }, 1300);
-      return;
-    }
-    if (form.id === "profile-form") {
-      e.preventDefault();
-      state.profile.prenom = form.elements["prenom"].value.trim();
-      state.profile.nom = form.elements["nom"].value.trim();
-      state.profile.tel = form.elements["tel"].value.trim();
-      state.profile.email = form.elements["email"].value.trim();
-      state.profile.ville = form.elements["ville"].value || state.profile.ville;
-      saveState(); render();
-      toast("Profil enregistré ✓");
-      return;
-    }
-    if (form.id === "login-email-form") {
-      e.preventDefault();
-      var email = form.elements["email"].value.trim();
-      var pass = form.elements["password"].value;
-      var err2 = $("#login-err");
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || pass.length < 6) {
-        if (err2) { err2.hidden = false; err2.textContent = "Entrez un e-mail valide et un mot de passe de 6 caractères minimum (test)."; }
-        return;
-      }
-      state.session = true;
-      state.profile.email = email;
-      if (!state.profile.prenom) {
-        var part = email.split("@")[0].replace(/[._-]+/g, " ").split(" ")[0];
-        state.profile.prenom = part ? part.charAt(0).toUpperCase() + part.slice(1) : "Testeur";
-      }
-      saveState();
-      toast("Connexion réussie — bienvenue !");
-      navigate("#/home");
-      return;
-    }
-    if (form.id === "login-sms-form") {
-      e.preventDefault();
-      var tel = form.elements["tel"].value.trim();
-      var err3 = $("#login-err");
-      if (tel.replace(/\D/g, "").length < 8) {
-        if (err3) { err3.hidden = false; err3.textContent = "Entrez votre numéro de téléphone (ex. +229 97 00 00 00)."; }
-        return;
-      }
-      var zone = $("#otp-zone");
-      if (zone) zone.hidden = false;
-      var codeInp = $("#li-code");
-      if (codeInp) codeInp.focus();
-      return;
-    }
-  });
-
-  function loadRemoteArtisans() {
-    if (!window.fetch) return Promise.resolve();
-    var ctrl = ("AbortController" in window) ? new AbortController() : null;
-    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 6000) : null;
-    return fetch("api/artisans.php", {
-      headers: { "Accept": "application/json" },
-      signal: ctrl ? ctrl.signal : undefined
-    }).then(function (r) {
-      if (timer) clearTimeout(timer);
-      if (!r.ok) throw new Error("API indisponible");
-      return r.json();
-    }).then(function (data) {
-      if (data && data.ok && Object.prototype.toString.call(data.artisans) === "[object Array]") {
-        ARTISANS = data.artisans;
-        API_AVAILABLE = true;
-      }
-    }).catch(function () { if (timer) clearTimeout(timer); });
-  }
-
-  /* ---------------- Démarrage ---------------- */
-  loadState();
-  viewEl = $("#view");
-  if (!location.hash) location.hash = "#/home";
-  window.addEventListener("hashchange", render);
-  loadRemoteArtisans().then(function () { render(); showInstallBanner(); });
-
-  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    window.addEventListener("load", function () {
-      navigator.serviceWorker.register("sw.js").catch(function () { /* hors-ligne optionnel en test local */ });
     });
+    if (changed) saveState();
   }
+
 })();

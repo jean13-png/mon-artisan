@@ -4,7 +4,7 @@
  * À chaque nouvelle version publiée, changer la valeur de CACHE
  * (par ex. v2, v3...) pour forcer le rafraîchissement du cache.
  */
-const CACHE = "monartisan-pwa-v2";
+const CACHE = "monartisan-pwa-v7";
 
 const ASSETS = [
   "./",
@@ -19,7 +19,14 @@ const ASSETS = [
   "./icons/icon-512.png",
   "./icons/maskable-192.png",
   "./icons/maskable-512.png",
-  "./icons/apple-touch-icon.png"
+  "./icons/apple-touch-icon.png",
+  "./assets/images/image3.jpg",
+  "./assets/images/image2.jpg",
+  "./assets/images/image1.jpg",
+  "./assets/images/banner.jpg",
+  "./assets/images/logo_mon_artisan.png",
+  "./assets/images/app_icon.png",
+  "./fonts/fonts.css"
 ];
 
 self.addEventListener("install", (event) => {

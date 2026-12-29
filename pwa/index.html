@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Mon Artisan — Trouver un artisan au Bénin</title>
-  <meta name="description" content="Mon Artisan (version web test pour iPhone) : trouvez un artisan de confiance près de chez vous au Bénin, consultez ses avis et envoyez votre demande.">
+  <meta name="description" content="Mon Artisan : trouvez un artisan de confiance près de chez vous au Bénin, consultez son profil et envoyez votre demande.">
   <meta name="theme-color" content="#1A3C6E">
 
   <!-- Installation sur l'écran d'accueil (iPhone Safari + Android Chrome) -->
@@ -13,42 +13,42 @@
   <meta name="apple-mobile-web-app-title" content="Mon Artisan">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
-  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="icon" type="image/png" href="assets/images/app_icon.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="fonts/fonts.css">
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
   <div class="phone" id="phone">
-    <!-- Bandeau installation (affiché par le JS si l'app n'est pas encore installée) -->
-    <div id="install-banner" class="install-banner" hidden></div>
-
-    <!-- Vue courante rendue par js/app.js -->
+    <!-- Écran courant rendu par js/app.js (même navigation que Flutter :
+         pas de barre d'onglets — AppBar bleue + menu, écrans poussés) -->
     <main id="view" class="view" tabindex="-1"></main>
 
-    <!-- Navigation basse, comme dans l'application mobile -->
-    <nav id="tabbar" class="tabbar" aria-label="Navigation principale">
-      <button type="button" class="tab" data-route="home">
-        <span class="tab-ico" aria-hidden="true">⌂</span><span>Accueil</span>
-      </button>
-      <button type="button" class="tab" data-route="search">
-        <span class="tab-ico" aria-hidden="true">⌕</span><span>Rechercher</span>
-      </button>
-      <button type="button" class="tab" data-route="orders">
-        <span class="tab-ico" aria-hidden="true">▤</span><span>Commandes</span>
-        <span class="tab-badge" id="badge-orders" hidden>0</span>
-      </button>
-      <button type="button" class="tab" data-route="chats">
-        <span class="tab-ico" aria-hidden="true">✉</span><span>Messages</span>
-        <span class="tab-badge" id="badge-chats" hidden>0</span>
-      </button>
-      <button type="button" class="tab" data-route="profile">
-        <span class="tab-ico" aria-hidden="true">◉</span><span>Profil</span>
-      </button>
-    </nav>
+    <!-- Bandeau installation PWA (affiché par le JS si pas encore installée) -->
+    <div id="install-banner" class="install-banner" hidden>
+      <img src="assets/images/app_icon.png" alt="" width="40" height="40">
+      <div class="ib-txt"><strong>Installer Mon Artisan</strong><span>Ajoutez l'app à votre écran d'accueil pour un accès rapide.</span></div>
+      <button type="button" class="btn small auto" data-action="install-prompt">Installer</button>
+      <button type="button" class="iconbtn dark" data-action="install-dismiss" aria-label="Fermer">&#10005;</button>
+    </div>
+
+    <!-- Bandeau cookies (même texte que WebCookieNotice dans l'app Flutter) -->
+    <div id="cookie-banner" class="cookie-banner card" hidden>
+      <div class="cb-title">Cookies et traces techniques</div>
+      <p class="cb-txt">Mon Artisan utilise des technologies nécessaires à la sécurité et au fonctionnement du service (session, préférences, anti-abus). Un choix facultatif peut être conservé au maximum 60 jours dans le stockage local du navigateur ; il ne s'agit pas d'un cookie publicitaire. Aucun cookie publicitaire ni outil analytique tiers n'est configuré dans l'application.</p>
+      <div class="cb-actions">
+        <a class="linkbtn" href="#/legal/cookies">Politique complète</a>
+        <span style="flex:1"></span>
+        <button type="button" class="btn outline auto" data-action="cookie-refuse">Refuser les facultatifs</button>
+        <button type="button" class="btn auto" data-action="cookie-accept">Accepter les facultatifs</button>
+      </div>
+    </div>
   </div>
 
+  <div id="sheet-root"></div>
   <div id="modal-root"></div>
+  <div id="menu-root"></div>
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
 
   <noscript>
