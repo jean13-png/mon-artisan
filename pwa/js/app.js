@@ -1537,6 +1537,7 @@
       return;
     }
     if (id === "change-pass-form") {
+      if (!isAuthenticated()) { location.hash = "#/role-selection"; return; }
       e.preventDefault();
       var cf = form.elements;
       var ok3 = true;
@@ -1636,6 +1637,7 @@
       return;
     }
     if (id === "profile-form") {
+      if (!isAuthenticated()) { location.hash = "#/role-selection"; return; }
       e.preventDefault();
       var pf = form.elements;
       var nom = pf.nom.value.trim(), prenom = pf.prenom.value.trim(), tel = pf.telephone.value.trim();
@@ -2054,7 +2056,7 @@
       try { localStorage.removeItem(STORE_KEY); } catch (e) {}
       state = freshState(); saveState();
       toast("Compte effacé de cet appareil");
-      location.hash = "#/role";
+      location.hash = "#/role-selection";
     },
     "cookie-open": function () { bannerEl("cookie-banner").hidden = false; syncBannerOffsets(); },
     "cookie-accept": function () {
@@ -2088,7 +2090,7 @@
     "logout-confirm": function () {
       closeDialog();
       state.user = null; saveState();
-      location.hash = "#/role";
+      location.hash = "#/role-selection";
     }
   };
   function openLogoutDialog() {
@@ -2167,6 +2169,17 @@
     var s = p.toString();
     return "#/search" + (s ? "?" + s : "");
   }
+  /* ---------- Garde d'accès (équivalent du _guard Flutter) ----------
+     Sans session active, seuls le splash, la sélection du rôle, la
+     connexion, l'inscription, le mot de passe oublié et les pages
+     légales sont accessibles. Tout le reste — accueil, recherche,
+     commandes, chat, paramètres… — redirige vers la sélection du
+     rôle, même si l'URL est tapée directement dans le navigateur. */
+  var PUBLIC_SEGMENTS = ["", "role", "role-selection", "login", "register", "forgot", "legal"];
+  function isAuthenticated() {
+    var u = state.user;
+    return !!(u && (u.id || u.email || u.telephone));
+  }
   function render() {
     stopCarousel();
     simulateDemoOrders();
@@ -2174,8 +2187,12 @@
     var seg = route.seg;
     var html = "";
     var isAuth = false;
-    if (!seg.length || seg[0] === "") html = viewSplash();
-    else if (seg[0] === "role") { html = viewRole(); isAuth = true; }
+    if (!isAuthenticated() && PUBLIC_SEGMENTS.indexOf(seg[0] || "") === -1) {
+      location.hash = "#/role-selection";
+      html = viewSplash(); // affiché le temps de la redirection : jamais le contenu protégé
+    }
+    else if (!seg.length || seg[0] === "") html = viewSplash();
+    else if (seg[0] === "role" || seg[0] === "role-selection") { html = viewRole(); isAuth = true; }
     else if (seg[0] === "login") { html = viewLogin(); isAuth = true; }
     else if (seg[0] === "register") { html = viewRegister((seg[1] || route.params.role) === "artisan" ? "artisan" : "client"); isAuth = true; }
     else if (seg[0] === "forgot") { html = viewForgot(); isAuth = true; }
@@ -2199,7 +2216,10 @@
     else if (seg[0] === "favoris") html = viewFavorites();
     else if (seg[0] === "legal") html = viewLegal(seg[1] || "privacy");
     else if (seg[0] === "privacy-data") html = viewPrivacyData();
-    else html = viewHome();
+    else {
+      location.hash = isAuthenticated() ? "#/home" : "#/role-selection";
+      html = viewSplash();
+    }
 
     var view = $("#view");
     view.innerHTML = html;
@@ -2233,7 +2253,7 @@
     splashTimer = setTimeout(function () {
       splashTimer = null;
       if (state.user) location.hash = "#/home";
-      else location.hash = "#/role";
+      else location.hash = "#/role-selection";
     }, 1400);
   }
 
