@@ -56,6 +56,8 @@
     cookieChoice: null,
     cookieChoiceAt: null,
     users: [],
+    authToken: null, // jeton Firebase de la connexion serveur (api/auth-login.php)
+    authTokenExpiresAt: null,
     installDismissedAt: 0,
     appInstalled: false, // true si l'app est installée (événement appinstalled / ouverture standalone)
     installPromptDismissedAt: 0 // refus du dialogue d'installation Chrome (24 h seulement)
@@ -69,6 +71,8 @@
         state.users = state.users || []; state.orders = state.orders || [];
         state.chats = state.chats || {}; state.notifications = state.notifications || [];
         state.favorites = state.favorites || []; state.loc = state.loc || { ville: "", quartier: "" };
+        state.authToken = state.authToken || null;
+        state.authTokenExpiresAt = state.authTokenExpiresAt || null;
         state.appInstalled = !!state.appInstalled;
         state.installPromptDismissedAt = state.installPromptDismissedAt || 0;
         return;
@@ -1465,15 +1469,11 @@
       else fieldErr("li-pass-err", "");
       if (!ok) return;
       var user = findLoginUser(loginId, pw);
-      if (!user) {
-        fieldErr("li-pass-err", "Email/téléphone ou mot de passe incorrect");
-        toast("Email ou mot de passe incorrect", "error");
+      if (user) {
+        applyLoginUser(user, null);
         return;
       }
-      state.user = publicUser(user);
-      saveState();
-      toast("Connexion réussie");
-      location.hash = "#/home";
+      loginWithServer(loginId, pw);
       return;
     }
     if (id === "register-form") {
@@ -1524,6 +1524,7 @@
         createdAt: nowISO()
       };
       state.users.push(nu);
+      state.authToken = null; state.authTokenExpiresAt = null;
       state.user = publicUser(nu);
       state.loc = { ville: nu.ville || "", quartier: nu.quartier || "" };
       saveState();
@@ -2122,7 +2123,7 @@
     },
     "logout-confirm": function () {
       closeDialog();
-      state.user = null; saveState();
+      state.user = null; state.authToken = null; state.authTokenExpiresAt = null; saveState();
       location.hash = "#/role-selection";
     }
   };
@@ -2483,11 +2484,68 @@
     }
     return null;
   }
+  function applyLoginUser(user, token) {
+    state.user = publicUser(user);
+    state.authToken = (token && token.idToken) ? token.idToken : null;
+    state.authTokenExpiresAt = token ? (token.expiresAt || null) : null;
+    if (user.ville || user.quartier) {
+      state.loc = { ville: user.ville || "", quartier: user.quartier || "" };
+    }
+    saveState();
+    toast("Connexion réussie");
+    location.hash = "#/home";
+  }
+  // Vrais comptes de la base : le serveur vérifie le mot de passe auprès de
+  // Firebase Auth (comme l'app native) puis renvoie le profil Firestore.
+  function loginWithServer(loginId, pw) {
+    var btn = document.querySelector('#login-form button[type="submit"]');
+    var btnText = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "Connexion…"; }
+    function loginError(msg) {
+      if (btn) { btn.disabled = false; btn.textContent = btnText; }
+      fieldErr("li-pass-err", msg);
+      toast(msg, "error");
+    }
+    var ctrl = ("AbortController" in window) ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 15000) : null;
+    fetch("api/auth-login.php", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ identifiant: loginId, password: pw }),
+      signal: ctrl ? ctrl.signal : undefined
+    }).then(function (r) {
+      return r.json().then(function (data) { return { status: r.status, data: data }; },
+        function () { return { status: r.status, data: null }; });
+    }).then(function (res) {
+      if (timer) clearTimeout(timer);
+      var data = res.data;
+      if (data && data.ok && data.user) {
+        applyLoginUser(data.user, data.token || null);
+        return;
+      }
+      var code = data ? data.code : "";
+      if (res.status === 503 || code === "config_missing") {
+        loginError("Service de connexion temporairement indisponible. Réessayez plus tard.");
+      } else if (code === "too_many_requests") {
+        loginError("Trop de tentatives de connexion. Réessayez plus tard.");
+      } else if (code === "user_disabled" || code === "account_disabled") {
+        loginError("Ce compte a été désactivé");
+      } else if (code === "profile_not_found") {
+        loginError("Profil utilisateur introuvable. Contactez le support.");
+      } else {
+        loginError("Email/téléphone ou mot de passe incorrect");
+      }
+    }).catch(function () {
+      if (timer) clearTimeout(timer);
+      loginError("Email/téléphone ou mot de passe incorrect");
+    });
+  }
   function freshState() {
     return {
       user: null, orders: [], chats: {}, notifications: [], favorites: [],
       loc: { ville: "", quartier: "" }, cookieChoice: null, cookieChoiceAt: null,
-      users: [], installDismissedAt: 0, appInstalled: false, installPromptDismissedAt: 0
+      users: [], authToken: null, authTokenExpiresAt: null,
+      installDismissedAt: 0, appInstalled: false, installPromptDismissedAt: 0
     };
   }
   // Compte de test local (en attendant la connexion Firestore) :
