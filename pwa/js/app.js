@@ -2056,15 +2056,17 @@
       toast("Compte effacé de cet appareil");
       location.hash = "#/role";
     },
-    "cookie-open": function () { bannerEl("cookie-banner").hidden = false; },
+    "cookie-open": function () { bannerEl("cookie-banner").hidden = false; syncBannerOffsets(); },
     "cookie-accept": function () {
       state.cookieChoice = "accepted"; state.cookieChoiceAt = nowISO(); saveState();
       bannerEl("cookie-banner").hidden = true;
+      syncBannerOffsets();
       toast("Merci !");
     },
     "cookie-refuse": function () {
       state.cookieChoice = "refused"; state.cookieChoiceAt = nowISO(); saveState();
       bannerEl("cookie-banner").hidden = true;
+      syncBannerOffsets();
     },
     "install-dismiss": function () {
       state.installDismissedAt = nowISO(); saveState();
@@ -2255,6 +2257,7 @@
       expired = age > 60 * 24 * 3600 * 1000;
     } else expired = true;
     el.hidden = !expired;
+    syncBannerOffsets();
   }
 
   /* ---------- API distante (artisans réels Firestore via API PHP) ---------- */
@@ -2298,12 +2301,21 @@
     deferredInstallPrompt = e;
     checkInstallBanner();
   });
+  function syncBannerOffsets() {
+    var ib = bannerEl("install-banner"), cb = bannerEl("cookie-banner");
+    if (!ib) return;
+    if (cb && !cb.hidden) ib.style.bottom = (cb.offsetHeight + 24) + "px";
+    else ib.style.bottom = "";
+  }
+  window.addEventListener("resize", syncBannerOffsets);
   function checkInstallBanner() {
     var el = bannerEl("install-banner");
     if (!el) return;
     var dismissed = state.installDismissedAt && (Date.now() - new Date(state.installDismissedAt) < 14 * 24 * 3600 * 1000);
-    var standalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true; // dernière partie : iPhone (Safari ne signale pas toujours display-mode)
+    var standalone = (window.matchMedia && (window.matchMedia("(display-mode: standalone)").matches || window.matchMedia("(display-mode: minimal-ui)").matches)) || window.navigator.standalone === true;
+    if (standalone && !state.installDismissedAt) { state.installDismissedAt = nowISO(); saveState(); } // app ouverte depuis l'écran d'accueil : ne plus jamais proposer l'installation
     el.hidden = !(deferredInstallPrompt && !dismissed && !standalone);
+    syncBannerOffsets();
   }
   window.addEventListener("appinstalled", function () {
     deferredInstallPrompt = null;
@@ -2313,6 +2325,12 @@
     if (el) el.hidden = true;
   });
   if ("serviceWorker" in navigator) {
+    var hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener("controllerchange", function () {
+      if (!hadController) return; // première installation : rien à recharger
+      hadController = false;
+      location.reload(); // une nouvelle version vient d'être publiée : l'appliquer immédiatement
+    });
     window.addEventListener("load", function () {
       navigator.serviceWorker.register("sw.js").catch(function () {});
     });

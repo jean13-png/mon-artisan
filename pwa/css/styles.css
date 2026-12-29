@@ -565,3 +565,4 @@ input[type="range"].slider { width: 100%; accent-color: var(--blue); height: 32p
 .toast { margin-bottom: 88px; }
 
 .install-banner[hidden], .cookie-banner[hidden] { display: none !important; }
+.install-banner { transition: bottom .25s ease; }

@@ -4,7 +4,7 @@
  * À chaque nouvelle version publiée, changer la valeur de CACHE
  * (par ex. v2, v3...) pour forcer le rafraîchissement du cache.
  */
-const CACHE = "monartisan-pwa-v8";
+const CACHE = "monartisan-pwa-v10";
 
 const ASSETS = [
   "./",
@@ -55,6 +55,7 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(request.url);
   const isSameOrigin = url.origin === self.location.origin;
+  if (url.pathname.includes("/api/")) return; // données dynamiques : jamais en cache
 
   // Navigations : réseau d'abord, repli sur le cache hors-ligne.
   if (request.mode === "navigate") {
@@ -73,22 +74,19 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Ressources statiques même origine : cache d'abord, puis réseau
-  // (et mise à jour du cache en arrière-plan).
+  // Ressources statiques même origine : réseau d'abord (toujours la dernière
+  // version publiée), repli sur le cache uniquement hors-ligne.
   if (isSameOrigin) {
     event.respondWith(
-      caches.match(request).then((cached) => {
-        const network = fetch(request)
-          .then((res) => {
-            if (res && res.status === 200) {
-              const copy = res.clone();
-              caches.open(CACHE).then((cache) => cache.put(request, copy));
-            }
-            return res;
-          })
-          .catch(() => cached);
-        return cached || network;
-      })
+      fetch(request)
+        .then((res) => {
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE).then((cache) => cache.put(request, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(request))
     );
   }
 });
