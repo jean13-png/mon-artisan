@@ -2119,7 +2119,8 @@
   function openInstallHelpDialog() {
     openDialog(alertDialog("Installer Mon Artisan",
       "<p style=\"margin:0 0 8px\">Touchez le menu <b>⋮</b> en haut à droite de Chrome, puis <b>« Installer l'application »</b>.</p>" +
-      "<p style=\"margin:0\">Si cette option est grisée, l'application est déjà installée : cherchez l'icône <b>Mon Artisan</b> sur votre écran d'accueil.</p>",
+      "<p style=\"margin:0 0 8px\">Si cette option est grisée, l'application est déjà installée : cherchez l'icône <b>Mon Artisan</b> sur votre écran d'accueil.</p>" +
+      "<p style=\"margin:0\">Pour repartir de zéro : désinstallez <b>Mon Artisan</b> via Paramètres → Applications, puis rouvrez cette page.</p>",
       '<button type="button" class="d-ok" data-action="close-dialog">Compris</button>', "install_mobile"));
   }
   function openInstallDiagnostic() {
@@ -2131,7 +2132,7 @@
     lines.push("App marquée installée : " + !!state.appInstalled);
     lines.push("Refus d'installation mémorisé le : " + (state.installDismissedAt || "jamais"));
     openDialog(alertDialog("Diagnostic installation", '<p style="margin:0;white-space:pre-wrap;font-size:13px" id="install-diag-txt">Analyse en cours…</p>',
-      '<button type="button" data-action="install-reset" style="margin-right:8px">Réinitialiser l’état</button>' +
+      '<button type="button" data-action="install-reset" style="margin-right:8px">Réinitialiser</button>' +
       '<button type="button" data-action="install-reload" style="margin-right:8px">Recharger</button>' +
       '<button type="button" class="d-ok" data-action="close-dialog">Fermer</button>', "build"));
     var tasks = [];
@@ -2158,6 +2159,7 @@
     if (navigator.getInstalledRelatedApps) tasks.push(navigator.getInstalledRelatedApps().then(function (apps) {
       lines.push("Apps liées installées détectées : " + apps.length);
     }).catch(function () {}));
+    lines.push("Astuce : si l’icône Mon Artisan est sur l’écran d’accueil, Chrome considère l’app déjà installée et refuse toute réinstallation. Pour repartir de zéro : Paramètres → Applications → Mon Artisan → Désinstaller.");
     Promise.all(tasks).then(function () {
       var el = document.getElementById("install-diag-txt");
       if (el) el.textContent = lines.join("\n");
@@ -2428,7 +2430,7 @@
       hadController = false;
       location.reload(); // une nouvelle version vient d'être publiée : l'appliquer immédiatement
     });
-    navigator.serviceWorker.register("sw.js?v=15").catch(function (err) { window.__maSwError = String(err); });
+    navigator.serviceWorker.register("sw.js?v=16").catch(function (err) { window.__maSwError = String(err); });
   }
 
   if (document.readyState === "loading") {
