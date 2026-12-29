@@ -209,6 +209,7 @@
 
   /* ---------- Composants ---------- */
   function appBarBack(title, backHref, actionsHTML) {
+    if (backHref === "BACK") backHref = "javascript:history.back()";
     return '<div class="appbar">' +
       '<a class="iconbtn ab-back" href="' + esc(backHref || "#/home") + '" aria-label="Retour">' + mi("arrow_back") + "</a>" +
       '<div class="ab-title">' + esc(title || "") + "</div>" +
@@ -333,7 +334,7 @@
       '<div class="ferr" id="' + idName + '-err" hidden></div></div>';
   }
   function viewLogin() {
-    return '<div class="appbar"><a class="iconbtn ab-back" href="#/role" aria-label="Retour">' + mi("arrow_back") + "</a>" +
+    return '<div class="appbar"><a class="iconbtn ab-back" href="#/role-selection" aria-label="Retour">' + mi("arrow_back") + "</a>" +
       '<div class="ab-title">' + "</div></div>" +
       '<div class="scr"><form class="auth-pad" id="login-form" novalidate>' +
       "<h1>Connexion</h1>" +
@@ -360,7 +361,8 @@
     return out;
   }
   function viewRegister(params) {
-    var role = params.role === "artisan" ? "artisan" : "client";
+    var roleParam = (params && typeof params === "object") ? params.role : params;
+    var role = roleParam === "artisan" ? "artisan" : "client";
     var isArtisan = role === "artisan";
     var datalist = isArtisan
       ? '<datalist id="metiers-list">' + allMetiersList().map(function (m) {
@@ -1503,6 +1505,13 @@
       if (!f["reg-quartier"].value) { fieldErr("reg-quartier-err", "Veuillez sélectionner votre quartier"); ok2 = false; }
       else fieldErr("reg-quartier-err", "");
       if (!ok2) return;
+      var metierCat = "";
+      if (type === "artisan") {
+        var metierVal = f.metier.value.trim();
+        Object.keys(DATA.categories).forEach(function (c) {
+          if ((DATA.categories[c] || []).indexOf(metierVal) > -1) metierCat = c;
+        });
+      }
       var nu = {
         id: "local-" + Date.now().toString(36),
         role: type === "artisan" ? "artisan" : "client",
@@ -1510,6 +1519,7 @@
         email: f["reg-email"].value.trim().toLowerCase(), telephone: digits(f["reg-tel"].value),
         password: f["reg-pass"].value,
         metier: type === "artisan" ? f.metier.value.trim() : "",
+        metierCategorie: metierCat,
         ville: f["reg-ville"].value, quartier: f["reg-quartier"].value,
         createdAt: nowISO()
       };
