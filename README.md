@@ -166,3 +166,12 @@ Pour toute question ou problème :
 ## Licence
 
 Copyright © 2026 Mon Artisan. Tous droits réservés.
+
+## PWA iPhone (version web de secours)
+
+Une version web installable pour les testeurs iPhone se trouve dans le
+dossier [`pwa/`](pwa/) : même parcours client que l'app Flutter (accueil,
+catégories, recherche, fiche artisan, commande, messages, favoris), en mode
+test sur l'appareil en attendant l'app iOS. Voir `pwa/README.md` pour
+l'installation des testeurs et la publication (GitHub Pages automatique via
+le workflow fourni, sur la branche `main`).
