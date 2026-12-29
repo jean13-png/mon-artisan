@@ -25,4 +25,17 @@ Options -Indexes
   Header set Referrer-Policy "strict-origin-when-cross-origin"
 </IfModule>
 
+# Types MIME explicites : manifeste et JS doivent être servis correctement
+<IfModule mod_mime.c>
+  AddType application/manifest+json .webmanifest
+  AddType text/javascript .js
+</IfModule>
+
+# Service Worker et manifeste : jamais de cache durable (mises à jour immédiates)
+<FilesMatch "(^sw\.js$|^manifest\.webmanifest$)">
+  <IfModule mod_headers.c>
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+  </IfModule>
+</FilesMatch>
+
 DirectoryIndex index.html

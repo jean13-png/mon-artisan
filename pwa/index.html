@@ -17,6 +17,18 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
   <script>
+    /* Capture très précoce de l'événement d'installation Chrome : il peut se
+       déclencher avant l'exécution du gros js/app.js (connexion lente) —
+       sans ceci, l'événement est perdu pour toute la session. */
+    window.__maBpEvent = null;
+    window.__maBpFired = false;
+    window.addEventListener("beforeinstallprompt", function (e) {
+      e.preventDefault();
+      window.__maBpEvent = e;
+      window.__maBpFired = true;
+    });
+  </script>
+  <script>
     /* Migration v13 (une seule fois par appareil) : purge des caches (SANS
        toucher au Service Worker, pour ne jamais passer par une fenêtre
        « non installable ») + réinitialisation de l'ancien refus
@@ -36,7 +48,7 @@
     } catch (e) {}
   </script>
   <link rel="stylesheet" href="fonts/fonts.css">
-  <link rel="stylesheet" href="css/styles.css?v=13">
+  <link rel="stylesheet" href="css/styles.css?v=14">
 </head>
 <body>
   <div class="phone" id="phone">
@@ -77,8 +89,8 @@
     </div>
   </noscript>
 
-  <script src="js/config.js?v=13"></script>
-  <script src="js/data.js?v=13"></script>
-  <script src="js/app.js?v=13"></script>
+  <script src="js/config.js?v=14"></script>
+  <script src="js/data.js?v=14"></script>
+  <script src="js/app.js?v=14"></script>
 </body>
 </html>

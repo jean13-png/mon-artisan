@@ -1249,6 +1249,7 @@
       '<div class="set-head">À propos</div>' +
       setTile("info_outline", "À propos de Mon Artisan", "Version 1.0.0", null, "about-open") +
       setTile("help_outline", "Aide et support", "Besoin d'aide ?", null, "support-toast") +
+      setTile("build_circle", "Diagnostic installation", "Service Worker, manifeste, installation", null, "install-diag") +
       setDivider() +
       setTile("logout", "Déconnexion", "Se déconnecter de l'application", null, "logout-open", true) +
       "</div></div>";
@@ -2037,6 +2038,7 @@
       render();
     },
     "about-open": function () { openAboutDialog(); },
+    "install-diag": function () { openInstallDiagnostic(); },
     "support-toast": function () { toast("Aide : support@monartisan.bj"); },
     "export-data": function () {
       var blob = new Blob([JSON.stringify({
@@ -2078,14 +2080,22 @@
     },
     "install-prompt": function () {
       if (deferredInstallPrompt) {
-        deferredInstallPrompt.prompt();
-        deferredInstallPrompt.userChoice.then(function (choice) {
+        try {
+          var pr = deferredInstallPrompt.prompt();
+          if (pr && pr.catch) pr.catch(function () {});
+          deferredInstallPrompt.userChoice.then(function (choice) {
+            deferredInstallPrompt = null;
+            window.__maBpEvent = null;
+            if (choice && choice.outcome === "dismissed") { state.installDismissedAt = nowISO(); saveState(); }
+            checkInstallBanner();
+          });
+        } catch (e) {
           deferredInstallPrompt = null;
-          if (choice && choice.outcome === "dismissed") { state.installDismissedAt = nowISO(); saveState(); }
-          checkInstallBanner();
-        });
+          window.__maBpEvent = null;
+          openInstallHelpDialog();
+        }
       } else {
-        toast("Pour installer : menu ⋮ du navigateur → « Installer l'application »");
+        openInstallHelpDialog();
       }
     },
     "logout-confirm": function () {
@@ -2094,6 +2104,51 @@
       location.hash = "#/role-selection";
     }
   };
+  function openInstallHelpDialog() {
+    openDialog(alertDialog("Installer Mon Artisan",
+      "<p style=\"margin:0 0 8px\">Touchez le menu <b>⋮</b> en haut à droite de Chrome, puis <b>« Installer l'application »</b>.</p>" +
+      "<p style=\"margin:0\">Si cette option est grisée, l'application est déjà installée : cherchez l'icône <b>Mon Artisan</b> sur votre écran d'accueil.</p>",
+      '<button type="button" class="d-ok" data-action="close-dialog">Compris</button>', "install_mobile"));
+  }
+  function openInstallDiagnostic() {
+    var lines = [];
+    lines.push("Navigateur : " + (navigator.userAgent || "").slice(0, 90));
+    lines.push("HTTPS : " + (location.protocol === "https:" ? "oui" : "non (" + location.protocol + ")"));
+    lines.push("Événement installation Chrome reçu : " + (window.__maBpFired ? "oui" : "non"));
+    lines.push("Affichage : standalone=" + matchMedia("(display-mode: standalone)").matches + ", minimal-ui=" + matchMedia("(display-mode: minimal-ui)").matches + ", navigateur=" + matchMedia("(display-mode: browser)").matches);
+    lines.push("App marquée installée : " + !!state.appInstalled);
+    lines.push("Refus d'installation mémorisé le : " + (state.installDismissedAt || "jamais"));
+    openDialog(alertDialog("Diagnostic installation", '<p style="margin:0;white-space:pre-wrap;font-size:13px" id="install-diag-txt">Analyse en cours…</p>',
+      '<button type="button" class="d-ok" data-action="close-dialog">Fermer</button>', "build"));
+    var tasks = [];
+    if ("serviceWorker" in navigator) {
+      tasks.push(navigator.serviceWorker.getRegistrations().then(function (regs) {
+        if (!regs.length) lines.push("Service Worker : AUCUN enregistré");
+        regs.forEach(function (r) {
+          var w = r.active || r.installing || r.waiting;
+          lines.push("Service Worker : " + r.scope + " <- " + (w ? w.scriptURL + " (" + w.state + ")" : "aucun script"));
+        });
+        lines.push("Page contrôlée par le SW : " + !!navigator.serviceWorker.controller);
+        if (window.__maSwError) lines.push("Erreur SW : " + window.__maSwError);
+      }).catch(function (e) { lines.push("Service Worker : erreur " + e); }));
+    } else lines.push("Service Worker : non supporté par ce navigateur");
+    tasks.push(fetch("manifest.webmanifest").then(function (r) {
+      lines.push("Manifeste HTTP : " + r.status + " (" + (r.headers.get("content-type") || "?") + ")");
+      return r.json();
+    }).then(function (m) {
+      lines.push("Manifeste : " + (m.name || "?") + " | affichage " + (m.display || "?") + " | icônes " + ((m.icons || []).length));
+    }).catch(function (e) { lines.push("Manifeste : ERREUR " + e); }));
+    tasks.push(fetch("icons/icon-512.png").then(function (r) {
+      lines.push("Icône 512 : HTTP " + r.status + " (" + (r.headers.get("content-type") || "?") + ")");
+    }).catch(function (e) { lines.push("Icône 512 : ERREUR " + e); }));
+    if (navigator.getInstalledRelatedApps) tasks.push(navigator.getInstalledRelatedApps().then(function (apps) {
+      lines.push("Apps liées installées détectées : " + apps.length);
+    }).catch(function () {}));
+    Promise.all(tasks).then(function () {
+      var el = document.getElementById("install-diag-txt");
+      if (el) el.textContent = lines.join("\n");
+    });
+  }
   function openLogoutDialog() {
     openDialog(alertDialog("Déconnexion", "<p style=\"margin:0\">Voulez-vous vraiment vous déconnecter ?</p>",
       '<button type="button" class="d-cancel" data-action="close-dialog">Annuler</button>' +
@@ -2268,6 +2323,7 @@
     checkCookieBanner();
     if (typeof checkInstallBanner === "function") checkInstallBanner();
     setTimeout(function () { if (typeof checkInstallBanner === "function") checkInstallBanner(); }, 3000);
+    if (location.search.indexOf("debug=install") > -1) setTimeout(function () { openInstallDiagnostic(); }, 1800);
     maybeInitFromSplash();
   }
   function checkCookieBanner() {
@@ -2318,9 +2374,12 @@
 
   /* ---------- PWA : service worker ---------- */
   var deferredInstallPrompt = null;
+  if (window.__maBpEvent) deferredInstallPrompt = window.__maBpEvent; // capturé dans le <head> avant ce script
   window.addEventListener("beforeinstallprompt", function (e) {
     e.preventDefault();
     deferredInstallPrompt = e;
+    window.__maBpEvent = e;
+    window.__maBpFired = true;
     if (state.appInstalled) { state.appInstalled = false; saveState(); } // Chrome ne propose l'installation que si l'app n'est pas installée
     checkInstallBanner();
   });
@@ -2354,9 +2413,7 @@
       hadController = false;
       location.reload(); // une nouvelle version vient d'être publiée : l'appliquer immédiatement
     });
-    window.addEventListener("load", function () {
-      navigator.serviceWorker.register("sw.js?v=13").catch(function () {});
-    });
+    navigator.serviceWorker.register("sw.js?v=14").catch(function (err) { window.__maSwError = String(err); });
   }
 
   if (document.readyState === "loading") {
