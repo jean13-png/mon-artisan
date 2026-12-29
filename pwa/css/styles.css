@@ -563,3 +563,5 @@ input[type="range"].slider { width: 100%; accent-color: var(--blue); height: 32p
 .cookie-banner .cb-txt { font-size: 13px; color: var(--on-surface); margin-top: 8px; line-height: 1.45; }
 .cookie-banner .cb-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
 .toast { margin-bottom: 88px; }
+
+.install-banner[hidden], .cookie-banner[hidden] { display: none !important; }

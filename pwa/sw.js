@@ -4,7 +4,7 @@
  * À chaque nouvelle version publiée, changer la valeur de CACHE
  * (par ex. v2, v3...) pour forcer le rafraîchissement du cache.
  */
-const CACHE = "monartisan-pwa-v7";
+const CACHE = "monartisan-pwa-v8";
 
 const ASSETS = [
   "./",

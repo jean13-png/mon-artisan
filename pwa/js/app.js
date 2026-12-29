@@ -2075,6 +2075,8 @@
         deferredInstallPrompt.prompt();
         deferredInstallPrompt.userChoice.then(function () {
           deferredInstallPrompt = null;
+          state.installDismissedAt = nowISO();
+          saveState();
           bannerEl("install-banner").hidden = true;
         });
       } else {
@@ -2300,9 +2302,16 @@
     var el = bannerEl("install-banner");
     if (!el) return;
     var dismissed = state.installDismissedAt && (Date.now() - new Date(state.installDismissedAt) < 14 * 24 * 3600 * 1000);
-    var standalone = window.matchMedia && window.matchMedia("(display-mode: standalone)").matches;
+    var standalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true; // dernière partie : iPhone (Safari ne signale pas toujours display-mode)
     el.hidden = !(deferredInstallPrompt && !dismissed && !standalone);
   }
+  window.addEventListener("appinstalled", function () {
+    deferredInstallPrompt = null;
+    state.installDismissedAt = nowISO();
+    saveState();
+    var el = bannerEl("install-banner");
+    if (el) el.hidden = true;
+  });
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", function () {
       navigator.serviceWorker.register("sw.js").catch(function () {});
