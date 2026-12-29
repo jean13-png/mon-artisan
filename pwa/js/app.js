@@ -57,7 +57,8 @@
     cookieChoiceAt: null,
     users: [],
     installDismissedAt: 0,
-    appInstalled: false // true si l'app est installée (événement appinstalled / ouverture standalone)
+    appInstalled: false, // true si l'app est installée (événement appinstalled / ouverture standalone)
+    installPromptDismissedAt: 0 // refus du dialogue d'installation Chrome (24 h seulement)
   };
   function saveState() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {} }
   function loadState() {
@@ -69,6 +70,7 @@
         state.chats = state.chats || {}; state.notifications = state.notifications || [];
         state.favorites = state.favorites || []; state.loc = state.loc || { ville: "", quartier: "" };
         state.appInstalled = !!state.appInstalled;
+        state.installPromptDismissedAt = state.installPromptDismissedAt || 0;
         return;
       }
     } catch (e) {}
@@ -2039,6 +2041,16 @@
     },
     "about-open": function () { openAboutDialog(); },
     "install-diag": function () { openInstallDiagnostic(); },
+    "install-reset": function () {
+      state.installDismissedAt = 0;
+      state.installPromptDismissedAt = 0;
+      state.appInstalled = false;
+      saveState();
+      closeDialog();
+      checkInstallBanner();
+      toast("État d'installation réinitialisé");
+    },
+    "install-reload": function () { location.reload(); },
     "support-toast": function () { toast("Aide : support@monartisan.bj"); },
     "export-data": function () {
       var blob = new Blob([JSON.stringify({
@@ -2086,7 +2098,7 @@
           deferredInstallPrompt.userChoice.then(function (choice) {
             deferredInstallPrompt = null;
             window.__maBpEvent = null;
-            if (choice && choice.outcome === "dismissed") { state.installDismissedAt = nowISO(); saveState(); }
+            if (choice && choice.outcome === "dismissed") { state.installPromptDismissedAt = nowISO(); saveState(); }
             checkInstallBanner();
           });
         } catch (e) {
@@ -2119,6 +2131,8 @@
     lines.push("App marquée installée : " + !!state.appInstalled);
     lines.push("Refus d'installation mémorisé le : " + (state.installDismissedAt || "jamais"));
     openDialog(alertDialog("Diagnostic installation", '<p style="margin:0;white-space:pre-wrap;font-size:13px" id="install-diag-txt">Analyse en cours…</p>',
+      '<button type="button" data-action="install-reset" style="margin-right:8px">Réinitialiser l’état</button>' +
+      '<button type="button" data-action="install-reload" style="margin-right:8px">Recharger</button>' +
       '<button type="button" class="d-ok" data-action="close-dialog">Fermer</button>', "build"));
     var tasks = [];
     if ("serviceWorker" in navigator) {
@@ -2393,7 +2407,8 @@
   function checkInstallBanner() {
     var el = bannerEl("install-banner");
     if (!el) return;
-    var dismissed = state.installDismissedAt && (Date.now() - new Date(state.installDismissedAt).getTime() < 14 * 24 * 3600 * 1000);
+    var dismissed = (state.installDismissedAt && (Date.now() - new Date(state.installDismissedAt).getTime() < 14 * 24 * 3600 * 1000)) ||
+      (state.installPromptDismissedAt && (Date.now() - new Date(state.installPromptDismissedAt).getTime() < 24 * 3600 * 1000));
     var standalone = (window.matchMedia && (window.matchMedia("(display-mode: standalone)").matches || window.matchMedia("(display-mode: minimal-ui)").matches)) || window.navigator.standalone === true;
     if (standalone && !state.appInstalled) { state.appInstalled = true; saveState(); } // ouverte depuis l'écran d'accueil = installée
     var eligible = !!deferredInstallPrompt || ("serviceWorker" in navigator && !!navigator.serviceWorker.controller);
@@ -2413,7 +2428,7 @@
       hadController = false;
       location.reload(); // une nouvelle version vient d'être publiée : l'appliquer immédiatement
     });
-    navigator.serviceWorker.register("sw.js?v=14").catch(function (err) { window.__maSwError = String(err); });
+    navigator.serviceWorker.register("sw.js?v=15").catch(function (err) { window.__maSwError = String(err); });
   }
 
   if (document.readyState === "loading") {
@@ -2445,7 +2460,7 @@
     return {
       user: null, orders: [], chats: {}, notifications: [], favorites: [],
       loc: { ville: "", quartier: "" }, cookieChoice: null, cookieChoiceAt: null,
-      users: [], installDismissedAt: 0, appInstalled: false
+      users: [], installDismissedAt: 0, appInstalled: false, installPromptDismissedAt: 0
     };
   }
   // Compte de test local (en attendant la connexion Firestore) :
