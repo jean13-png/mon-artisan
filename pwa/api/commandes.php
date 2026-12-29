@@ -74,7 +74,11 @@ if (mb_strlen($titre) < 4) $errors[] = 'Titre trop court';
 if (mb_strlen($description) < 10) $errors[] = 'Description trop courte (10 caractères minimum)';
 if ($ville === '') $errors[] = 'Ville manquante';
 if ($quartier === '') $errors[] = 'Quartier manquant';
+if ($dateStr === '') {
+    $dateStr = (new DateTimeImmutable('now', new DateTimeZone('Africa/Porto-Novo')))->format('Y-m-d');
+}
 if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateStr)) $errors[] = 'Date invalide';
+if ($heure === '') $heure = '09:00';
 if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $heure)) $errors[] = 'Heure invalide';
 if (mb_strlen($clientNom) < 2) $errors[] = 'Nom du client manquant';
 if (strlen(preg_replace('/\D+/', '', $clientTel)) < 8) $errors[] = 'Numéro de téléphone invalide';

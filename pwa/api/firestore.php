@@ -288,6 +288,13 @@ function ma_fs_set(string $path, array $data): bool
 /** Met à jour des champs d'un document (patch simple, sans masque). */
 function ma_fs_patch(string $path, array $data): bool
 {
-    [$status] = ma_firestore_request('PATCH', $path, ['fields' => ma_fs_encode_fields($data)]);
+    // Sans updateMask, un PATCH Firestore REMPLACE tout le document :
+    // on liste donc chaque champ pour ne mettre à jour que ce qui est fourni.
+    $qs = [];
+    foreach (array_keys($data) as $k) {
+        $qs[] = 'updateMask.fieldPaths=' . rawurlencode((string) $k);
+    }
+    $suffix = $qs ? ('?' . implode('&', $qs)) : '';
+    [$status] = ma_firestore_request('PATCH', $path . $suffix, ['fields' => ma_fs_encode_fields($data)]);
     return $status === 200;
 }

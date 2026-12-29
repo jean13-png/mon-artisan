@@ -183,7 +183,7 @@ if ($action === 'export' && $method === 'GET') {
 
 if ($action === 'delete-account' && $method === 'POST') {
     $password = (string) ($input['password'] ?? '');
-    $confirmation = trim((string) ($input['confirmation'] ?? ''));
+    $confirmation = trim((string) ($input['confirmation'] ?? ($input['confirmText'] ?? '')));
     if ($confirmation !== 'SUPPRIMER' || $password === '') {
         ma_json_response(['ok' => false, 'error' => 'Confirmation incomplète', 'code' => 'validation'], 422);
     }
