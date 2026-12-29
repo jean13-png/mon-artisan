@@ -17,22 +17,26 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
   <script>
-    /* Migration forcée v12 (une seule fois par appareil) : purge des anciens
-       caches et Service Workers pour sortir les téléphones bloqués sur une
-       ancienne version. La session (localStorage) est conservée. */
+    /* Migration v13 (une seule fois par appareil) : purge des caches (SANS
+       toucher au Service Worker, pour ne jamais passer par une fenêtre
+       « non installable ») + réinitialisation de l'ancien refus
+       d'installation qui empêchait le bandeau de revenir. Session conservée. */
     try {
-      if (!localStorage.getItem("monartisanForceV12")) {
-        localStorage.setItem("monartisanForceV12", "1");
+      if (!localStorage.getItem("monartisanForceV13")) {
+        localStorage.setItem("monartisanForceV13", "1");
+        try {
+          var rawState = localStorage.getItem("monartisanPwa.v2");
+          if (rawState) { var st = JSON.parse(rawState); st.installDismissedAt = 0; localStorage.setItem("monartisanPwa.v2", JSON.stringify(st)); }
+        } catch (e2) {}
         var ops = [];
-        if ("serviceWorker" in navigator) ops.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }).catch(function () {}));
         if (window.caches) ops.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }).catch(function () {}));
-        Promise.all(ops).then(function () { window.__maV12Reloaded = true; location.reload(); });
-        setTimeout(function () { if (!window.__maV12Reloaded) location.reload(); }, 2500);
+        Promise.all(ops).then(function () { window.__maV13Reloaded = true; location.reload(); });
+        setTimeout(function () { if (!window.__maV13Reloaded) location.reload(); }, 2500);
       }
     } catch (e) {}
   </script>
   <link rel="stylesheet" href="fonts/fonts.css">
-  <link rel="stylesheet" href="css/styles.css?v=12">
+  <link rel="stylesheet" href="css/styles.css?v=13">
 </head>
 <body>
   <div class="phone" id="phone">
@@ -73,8 +77,8 @@
     </div>
   </noscript>
 
-  <script src="js/config.js?v=12"></script>
-  <script src="js/data.js?v=12"></script>
-  <script src="js/app.js?v=12"></script>
+  <script src="js/config.js?v=13"></script>
+  <script src="js/data.js?v=13"></script>
+  <script src="js/app.js?v=13"></script>
 </body>
 </html>

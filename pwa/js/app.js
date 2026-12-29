@@ -56,7 +56,8 @@
     cookieChoice: null,
     cookieChoiceAt: null,
     users: [],
-    installDismissedAt: 0
+    installDismissedAt: 0,
+    appInstalled: false // true si l'app est installée (événement appinstalled / ouverture standalone)
   };
   function saveState() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {} }
   function loadState() {
@@ -67,6 +68,7 @@
         state.users = state.users || []; state.orders = state.orders || [];
         state.chats = state.chats || {}; state.notifications = state.notifications || [];
         state.favorites = state.favorites || []; state.loc = state.loc || { ville: "", quartier: "" };
+        state.appInstalled = !!state.appInstalled;
         return;
       }
     } catch (e) {}
@@ -2077,14 +2079,13 @@
     "install-prompt": function () {
       if (deferredInstallPrompt) {
         deferredInstallPrompt.prompt();
-        deferredInstallPrompt.userChoice.then(function () {
+        deferredInstallPrompt.userChoice.then(function (choice) {
           deferredInstallPrompt = null;
-          state.installDismissedAt = nowISO();
-          saveState();
-          bannerEl("install-banner").hidden = true;
+          if (choice && choice.outcome === "dismissed") { state.installDismissedAt = nowISO(); saveState(); }
+          checkInstallBanner();
         });
       } else {
-        toast("Pour installer : menu du navigateur → « Ajouter à l'écran d'accueil »");
+        toast("Pour installer : menu ⋮ du navigateur → « Installer l'application »");
       }
     },
     "logout-confirm": function () {
@@ -2266,6 +2267,7 @@
     /* Bannières */
     checkCookieBanner();
     if (typeof checkInstallBanner === "function") checkInstallBanner();
+    setTimeout(function () { if (typeof checkInstallBanner === "function") checkInstallBanner(); }, 3000);
     maybeInitFromSplash();
   }
   function checkCookieBanner() {
@@ -2319,6 +2321,7 @@
   window.addEventListener("beforeinstallprompt", function (e) {
     e.preventDefault();
     deferredInstallPrompt = e;
+    if (state.appInstalled) { state.appInstalled = false; saveState(); } // Chrome ne propose l'installation que si l'app n'est pas installée
     checkInstallBanner();
   });
   function syncBannerOffsets() {
@@ -2331,28 +2334,28 @@
   function checkInstallBanner() {
     var el = bannerEl("install-banner");
     if (!el) return;
-    var dismissed = state.installDismissedAt && (Date.now() - new Date(state.installDismissedAt) < 14 * 24 * 3600 * 1000);
+    var dismissed = state.installDismissedAt && (Date.now() - new Date(state.installDismissedAt).getTime() < 14 * 24 * 3600 * 1000);
     var standalone = (window.matchMedia && (window.matchMedia("(display-mode: standalone)").matches || window.matchMedia("(display-mode: minimal-ui)").matches)) || window.navigator.standalone === true;
-    if (standalone && !state.installDismissedAt) { state.installDismissedAt = nowISO(); saveState(); } // app ouverte depuis l'écran d'accueil : ne plus jamais proposer l'installation
-    el.hidden = !(deferredInstallPrompt && !dismissed && !standalone);
+    if (standalone && !state.appInstalled) { state.appInstalled = true; saveState(); } // ouverte depuis l'écran d'accueil = installée
+    var eligible = !!deferredInstallPrompt || ("serviceWorker" in navigator && !!navigator.serviceWorker.controller);
+    el.hidden = !(!standalone && !state.appInstalled && !dismissed && eligible);
     syncBannerOffsets();
   }
   window.addEventListener("appinstalled", function () {
     deferredInstallPrompt = null;
-    state.installDismissedAt = nowISO();
+    state.appInstalled = true;
     saveState();
-    var el = bannerEl("install-banner");
-    if (el) el.hidden = true;
+    checkInstallBanner();
   });
   if ("serviceWorker" in navigator) {
     var hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener("controllerchange", function () {
-      if (!hadController) return; // première installation : rien à recharger
+      if (!hadController) { checkInstallBanner(); return; } // première installation : rien à recharger, mais le bandeau peut apparaître
       hadController = false;
       location.reload(); // une nouvelle version vient d'être publiée : l'appliquer immédiatement
     });
     window.addEventListener("load", function () {
-      navigator.serviceWorker.register("sw.js?v=12").catch(function () {});
+      navigator.serviceWorker.register("sw.js?v=13").catch(function () {});
     });
   }
 
@@ -2385,7 +2388,7 @@
     return {
       user: null, orders: [], chats: {}, notifications: [], favorites: [],
       loc: { ville: "", quartier: "" }, cookieChoice: null, cookieChoiceAt: null,
-      users: [], installDismissedAt: 0
+      users: [], installDismissedAt: 0, appInstalled: false
     };
   }
   // Compte de test local (en attendant la connexion Firestore) :
