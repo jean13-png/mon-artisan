@@ -16,8 +16,23 @@
   <link rel="icon" type="image/png" href="assets/images/app_icon.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
+  <script>
+    /* Migration forcée v12 (une seule fois par appareil) : purge des anciens
+       caches et Service Workers pour sortir les téléphones bloqués sur une
+       ancienne version. La session (localStorage) est conservée. */
+    try {
+      if (!localStorage.getItem("monartisanForceV12")) {
+        localStorage.setItem("monartisanForceV12", "1");
+        var ops = [];
+        if ("serviceWorker" in navigator) ops.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }).catch(function () {}));
+        if (window.caches) ops.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }).catch(function () {}));
+        Promise.all(ops).then(function () { window.__maV12Reloaded = true; location.reload(); });
+        setTimeout(function () { if (!window.__maV12Reloaded) location.reload(); }, 2500);
+      }
+    } catch (e) {}
+  </script>
   <link rel="stylesheet" href="fonts/fonts.css">
-  <link rel="stylesheet" href="css/styles.css">
+  <link rel="stylesheet" href="css/styles.css?v=12">
 </head>
 <body>
   <div class="phone" id="phone">
@@ -58,8 +73,8 @@
     </div>
   </noscript>
 
-  <script src="js/config.js"></script>
-  <script src="js/data.js"></script>
-  <script src="js/app.js"></script>
+  <script src="js/config.js?v=12"></script>
+  <script src="js/data.js?v=12"></script>
+  <script src="js/app.js?v=12"></script>
 </body>
 </html>

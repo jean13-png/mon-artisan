@@ -2352,7 +2352,7 @@
       location.reload(); // une nouvelle version vient d'être publiée : l'appliquer immédiatement
     });
     window.addEventListener("load", function () {
-      navigator.serviceWorker.register("sw.js").catch(function () {});
+      navigator.serviceWorker.register("sw.js?v=12").catch(function () {});
     });
   }
 
