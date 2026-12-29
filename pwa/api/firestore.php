@@ -186,6 +186,13 @@ function ma_fs_decode_fields(array $fields): array
 
 function ma_fs_encode($value): array
 {
+    // Valeur déjà au format Firestore (timestamp, geoPoint…) : on la laisse telle quelle.
+    if (is_array($value) && count($value) === 1) {
+        $k = array_key_first($value);
+        if (in_array($k, ['stringValue','integerValue','doubleValue','booleanValue','timestampValue','nullValue','arrayValue','mapValue','geoPointValue','referenceValue'], true)) {
+            return $value;
+        }
+    }
     if (is_string($value)) return ['stringValue' => $value];
     if (is_bool($value)) return ['booleanValue' => $value];
     if (is_int($value)) return ['integerValue' => (string) $value];
@@ -262,6 +269,20 @@ function ma_fs_create(string $collection, array $data): array
     $name = (string) ($res['name'] ?? '');
     $parts = explode('/', $name);
     return [(string) end($parts), $res];
+}
+
+/** Supprime un document. Retourne true si la suppression a réussi. */
+function ma_fs_delete(string $path): bool
+{
+    [$status] = ma_firestore_request('DELETE', $path);
+    return $status === 200;
+}
+
+/** Crée ou remplace un document à identifiant imposé (équivalent .doc(id).set()). */
+function ma_fs_set(string $path, array $data): bool
+{
+    [$status] = ma_firestore_request('PATCH', $path, ['fields' => ma_fs_encode_fields($data)]);
+    return $status === 200;
 }
 
 /** Met à jour des champs d'un document (patch simple, sans masque). */

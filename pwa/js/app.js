@@ -53,6 +53,7 @@
     notifications: [], // {id, titre, message, lien, read, ts}
     favorites: [],
     loc: { ville: "", quartier: "" },
+    geo: null, // {lat, lng, ville, quartier} position GPS détectée
     cookieChoice: null,
     cookieChoiceAt: null,
     users: [],
@@ -62,15 +63,22 @@
     appInstalled: false, // true si l'app est installée (événement appinstalled / ouverture standalone)
     installPromptDismissedAt: 0 // refus du dialogue d'installation Chrome (24 h seulement)
   };
+  var CONV_CACHE = []; // conversations serveur (api/chat.php)
+  var CHAT_MSGS = {}; // otherUserId -> messages serveur
+  var CHAT_NAMES = {}; // otherUserId -> nom affiche
+  var NOTIF_CACHE = null; // null = pas encore chargees
+  var ARTISAN_ORDERS = null; // commandes recues en tant qu'artisan
+  var SERVER_DATA_UID = null;
+  var SERVER_LOADING = false;
   function saveState() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {} }
   function loadState() {
     try {
       var raw = localStorage.getItem(STORE_KEY);
       if (raw) {
         state = Object.assign(state, JSON.parse(raw));
-        state.users = state.users || []; state.orders = state.orders || [];
-        state.chats = state.chats || {}; state.notifications = state.notifications || [];
+        state.orders = state.orders || [];
         state.favorites = state.favorites || []; state.loc = state.loc || { ville: "", quartier: "" };
+        state.geo = state.geo || null;
         state.authToken = state.authToken || null;
         state.authTokenExpiresAt = state.authTokenExpiresAt || null;
         state.appInstalled = !!state.appInstalled;
@@ -78,33 +86,8 @@
         return;
       }
     } catch (e) {}
-    // Migration douce depuis l'ancienne version de la PWA (v1)
-    try {
-      var old = JSON.parse(localStorage.getItem("monartisanPwa.v1") || "null");
-      if (!old) return;
-      if (old.session && old.profile) {
-        state.user = {
-          nom: old.profile.nom || "", prenom: old.profile.prenom || "Testeur",
-          email: old.profile.email || "", telephone: old.profile.tel || "",
-          role: "client", metier: "", ville: old.profile.ville || "", quartier: ""
-        };
-      }
-      state.orders = old.orders || [];
-      state.favorites = old.favorites || [];
-      Object.keys(old.chats || {}).forEach(function (aid) {
-        state.chats[aid] = {
-          unread: 0,
-          messages: (old.chats[aid] || []).map(function (m) {
-            return { from: m.from === "them" ? "artisan" : m.from, text: m.text, ts: m.time };
-          })
-        };
-      });
-      state.notifications = (old.notifications || []).map(function (n) {
-        return { id: n.id, titre: n.titre, message: n.texte, lien: n.lien || "", read: !!n.lu, ts: n.date };
-      });
-      if (old.profile && old.profile.ville) state.loc.ville = old.profile.ville;
-      saveState();
-    } catch (e) {}
+    // Les données locales héritées de la v1 sont abandonnées : tout vient du serveur.
+    try { localStorage.removeItem("monartisanPwa.v1"); } catch (e) {}
   }
 
   /* ---------- Utilitaires ---------- */
@@ -175,20 +158,20 @@
     root.appendChild(el);
     setTimeout(function () { el.remove(); }, 3400);
   }
-  function addNotif(titre, message, lien, iconName) {
-    state.notifications.unshift({
-      id: "n" + Date.now() + Math.floor(Math.random() * 999),
-      titre: titre, message: message, lien: lien || "", read: false, ts: nowISO(), icon: iconName || "notifications_none"
-    });
-    saveState();
-  }
   function unreadNotifCount() {
-    return state.notifications.filter(function (n) { return !n.read; }).length;
+    var list = NOTIF_CACHE || [];
+    return list.filter(function (n) { return !n.read; }).length;
   }
   function unreadMsgCount() {
     var t = 0;
-    Object.keys(state.chats).forEach(function (k) { t += (state.chats[k].unread || 0); });
+    (CONV_CACHE || []).forEach(function (c) { t += (Number(c.unreadCount) || 0); });
     return t;
+  }
+  function isArtisanUser(u) {
+    u = u || state.user;
+    if (!u) return false;
+    if (u.role === "artisan") return true;
+    return Array.isArray(u.roles) && u.roles.indexOf("artisan") > -1;
   }
 
   /* ---------- Statuts (mêmes libellés/couleurs que Flutter) ---------- */
@@ -207,7 +190,7 @@
     var txt = uppercase ? inf[0].toUpperCase() : inf[0];
     return '<span class="status-chip" style="background:' + inf[1] + '1A;color:' + inf[1] + '">' + esc(txt) + "</span>";
   }
-  var PAIEMENT_LABELS = { en_attente: "En attente", bloque: "Bloqué en sécurité", debloque: "Débloqué", rembourse: "Remboursé" };
+  var PAIEMENT_LABELS = { en_attente: "En attente", bloque: "Bloqué en sécurité", debloque: "Débloqué", rembourse: "Remboursé", non_requis: "Non requis" };
   function isTerminal(o) { return ["validee", "annulee", "refusee", "archivee"].indexOf(o.statut) > -1; }
   function isActiveOrder(o) { return !isTerminal(o); }
 
@@ -446,7 +429,7 @@
     var items = "";
     items += '<button type="button" data-action="menu-go" data-val="edit-profile">' + mi("person_outline", 22, "#1A3C6E") + "Modifier mon profil</button>";
     items += '<button type="button" data-action="menu-go" data-val="orders">' + mi("history", 22, "#1A3C6E") + "Mes commandes</button>";
-    if (state.user && state.user.role === "artisan") {
+    if (isArtisanUser()) {
       items += '<button type="button" data-action="menu-go" data-val="artisan-home">' + mi("swap_horiz", 22, "#1A3C6E") + "Passer en mode Artisan</button>";
     }
     items += '<button type="button" data-action="menu-go" data-val="settings">' + mi("settings", 22, "#1A3C6E") + "Paramètres</button>";
@@ -788,7 +771,7 @@
       "</div>" +
       '<div class="bottombar">' +
         '<a class="round-ico-btn blue" href="tel:' + esc(String(a.tel || "").replace(/\s/g, "")) + '" aria-label="Appeler l\'artisan">' + mi("phone", 24, "#1A3C6E") + "</a>" +
-        '<a class="round-ico-btn green" href="#/chat/' + encodeURIComponent(a.id) + '" aria-label="Discuter avec l\'artisan">' + mi("chat_bubble_outline", 24, "#27AE60") + "</a>" +
+        '<a class="round-ico-btn green" href="#/chat/' + encodeURIComponent(a.userId || a.id) + '" aria-label="Discuter avec l\'artisan">' + mi("chat_bubble_outline", 24, "#27AE60") + "</a>" +
         '<a class="btn" style="flex:1" href="#/commander/' + encodeURIComponent(a.id) + '">Commander</a>' +
       "</div></div>";
   }
@@ -913,6 +896,102 @@
       "</div></div>";
   }
 
+  /* ---------- Espace artisan ---------- */
+  function artisanAction(action, oid, extra) {
+    var body = Object.assign({ action: action, id: oid }, extra || {});
+    return apiPostJson("api/orders.php", body).then(function (res) {
+      if (res.data && res.data.ok) {
+        toast("Action enregistrée");
+        Promise.all([loadArtisanOrders(), loadRemoteOrders()]).then(function () { render(); });
+        return true;
+      }
+      if (res.status === 401) { sessionExpired(); location.hash = "#/role-selection"; return false; }
+      toast((res.data && res.data.error) || "Action impossible", "error");
+      return false;
+    }).catch(function () { toast("Action impossible", "error"); return false; });
+  }
+  var ARTISAN_PENDING = null;
+  function openArtisanDevisDialog(oid, mode) {
+    var post = mode === "send-devis-post-diagnostic";
+    openDialog(
+      '<div class="dialog" role="dialog" aria-modal="true">' +
+      '<div class="d-title"><span>' + (post ? "Devis après diagnostic" : "Envoyer un devis") + "</span></div>" +
+      '<form id="artisan-devis-form" data-order="' + esc(oid) + '" data-mode="' + esc(mode) + '"><div class="d-body">' +
+      '<label class="body-m" style="font-weight:600">Montant du devis (FCFA)</label>' +
+      '<input class="input" type="number" min="1" name="montantDevis" required style="margin:8px 0 14px">' +
+      (post
+        ? '<label class="body-m" style="font-weight:600">Problème constaté</label>' +
+          '<textarea class="input" name="descriptionProbleme" rows="3" style="margin:8px 0 14px" placeholder="Décrivez le problème identifié lors du diagnostic"></textarea>' +
+          '<label class="body-m" style="font-weight:600">Justification du montant (optionnel)</label>' +
+          '<textarea class="input" name="justificationMontant" rows="2" style="margin-top:8px" placeholder="Pièces, main-d’œuvre…"></textarea>'
+        : '<label class="body-m" style="font-weight:600">Message pour le client (optionnel)</label>' +
+          '<textarea class="input" name="messageDevis" rows="3" style="margin-top:8px" placeholder="Détails de la prestation proposée"></textarea>') +
+      '</div><div class="d-actions"><button type="button" class="d-cancel" data-action="close-dialog">Annuler</button>' +
+      '<button type="submit" class="d-ok">Envoyer le devis</button></div></form></div>'
+    );
+  }
+  function artisanCmdCard(o) {
+    var acts = "";
+    if (o.statut === "en_attente") {
+      acts += '<button type="button" class="btn green small" data-action="artisan-accept" data-id="' + esc(o.id) + '">Accepter</button>' +
+              '<button type="button" class="btn outline-red small" data-action="artisan-refuse" data-id="' + esc(o.id) + '">Refuser</button>';
+    } else if (o.statut === "acceptee") {
+      acts += '<button type="button" class="btn green small" data-action="artisan-start" data-id="' + esc(o.id) + '">Démarrer</button>' +
+              '<button type="button" class="btn outline small" data-action="artisan-devis" data-id="' + esc(o.id) + '">Envoyer un devis</button>';
+    } else if (o.statut === "en_cours") {
+      acts += '<button type="button" class="btn green small" data-action="artisan-finish" data-id="' + esc(o.id) + '">Terminer la prestation</button>' +
+              '<button type="button" class="btn outline small" data-action="artisan-devis" data-id="' + esc(o.id) + '">Envoyer un devis</button>';
+    } else if (o.statut === "diagnostic_demande") {
+      acts += '<button type="button" class="btn green small" data-action="artisan-diag" data-id="' + esc(o.id) + '">Je suis sur place</button>';
+    } else if (o.statut === "diagnostic_valide") {
+      acts += '<button type="button" class="btn green small" data-action="artisan-devis-post" data-id="' + esc(o.id) + '">Envoyer le devis final</button>';
+    } else if (o.statut === "devis_envoye" || o.statut === "devis_post_diagnostic_envoye") {
+      acts += '<span class="body-m">Devis envoyé — en attente du client</span>';
+    } else if (o.statut === "terminee") {
+      acts += '<span class="body-m">En attente de la validation du client</span>';
+    }
+    var devis = Number(o.montantDevis) > 0
+      ? '<div class="cmd-row">' + mi("receipt_long", 16, "#757575") + "<span>Devis : " + fmtFCFA(o.montantDevis) + "</span></div>" : "";
+    var contact = '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">' +
+      (o.clientTelephone ? '<a class="btn light small" href="tel:' + esc(String(o.clientTelephone).replace(/\s/g, "")) + '">Appeler</a>' : "") +
+      '<a class="btn light small" href="#/chat/' + encodeURIComponent(o.clientId || "") + '">Message au client</a></div>';
+    return '<div class="cmd-card">' +
+      '<div class="cmd-top"><span class="cmd-job ellipsis">' + esc(o.metier || o.titre || "Commande") + "</span>" +
+      '<span class="status-chip noround" style="background:' + statusInfo(o.statut)[1] + '1A;color:' + statusInfo(o.statut)[1] + '">' + esc(statusInfo(o.statut)[0]) + "</span></div>" +
+      '<div class="cmd-desc">' + esc(o.description || "") + "</div>" +
+      '<div class="cmd-row">' + mi("person", 16, "#757575") + "<span>" + esc(o.clientNom || "Client") + "</span></div>" +
+      '<div class="cmd-row">' + mi("location_on", 16, "#757575") + "<span>" + esc(o.ville || "") + " - " + esc(o.quartier || "") + "</span></div>" +
+      '<div class="cmd-row tight">' + mi("calendar_today", 16, "#757575") + "<span>" + fmtDateCourt(o.date) + (o.heure ? " à " + esc(o.heure) : "") + "</span></div>" +
+      devis +
+      '<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">' + acts + "</div>" +
+      contact +
+      "</div>";
+  }
+  function viewArtisanHome() {
+    if (!isArtisanUser()) {
+      return appBarBack("Espace artisan", "#/home") +
+        '<div class="scr">' + emptyCenter("lock", "Espace artisan", "Ce compte n’a pas de profil artisan.") + "</div>";
+    }
+    if (ARTISAN_ORDERS === null) loadArtisanOrders();
+    var list = ARTISAN_ORDERS || [];
+    var nbNew = list.filter(function (o) { return ["en_attente", "diagnostic_demande"].indexOf(o.statut) > -1; }).length;
+    var nbActive = list.filter(function (o) { return ["acceptee", "en_cours"].indexOf(o.statut) > -1; }).length;
+    var nbDone = list.filter(function (o) { return ["terminee", "validee"].indexOf(o.statut) > -1; }).length;
+    var u = state.user || {};
+    var head = '<div style="background:#1A3C6E;color:#fff;padding:20px 16px 24px;border-radius:0 0 28px 28px">' +
+      '<div style="font-size:20px;font-weight:700">Bonjour ' + esc(u.prenom || "") + "</div>" +
+      '<div style="opacity:.85;font-size:13px;margin-top:4px">Voici vos demandes reçues</div>' +
+      '<div style="display:flex;gap:10px;margin-top:16px">' +
+      '<div style="flex:1;background:rgba(255,255,255,.14);border-radius:12px;padding:10px;text-align:center"><div style="font-size:20px;font-weight:800">' + nbNew + '</div><div style="font-size:11px">Nouvelles</div></div>' +
+      '<div style="flex:1;background:rgba(255,255,255,.14);border-radius:12px;padding:10px;text-align:center"><div style="font-size:20px;font-weight:800">' + nbActive + '</div><div style="font-size:11px">En cours</div></div>' +
+      '<div style="flex:1;background:rgba(255,255,255,.14);border-radius:12px;padding:10px;text-align:center"><div style="font-size:20px;font-weight:800">' + nbDone + '</div><div style="font-size:11px">Terminées</div></div>' +
+      "</div></div>";
+    var body = list.length
+      ? '<div class="pad16">' + list.map(artisanCmdCard).join("") + "</div>"
+      : emptyCenter("inbox", "Aucune commande reçue", "Vos demandes clients apparaîtront ici", "", true);
+    return appBarBack("Espace artisan", "#/home") + '<div class="scr">' + head + body + '<div style="height:24px"></div></div>';
+  }
+
   /* ---------- Mes commandes (CommandesHistoryScreen) ---------- */
   var ordersFilter = "Toutes";
   function cmdCard(o) {
@@ -965,11 +1044,23 @@
     for (var i = 0; i < state.orders.length; i++) if (state.orders[i].id === id) return state.orders[i];
     return null;
   }
+  function fetchOrderDetail(id) {
+    if (CMD_DETAIL_LOADING[id]) return;
+    CMD_DETAIL_LOADING[id] = true;
+    apiAuth("api/orders.php?id=" + encodeURIComponent(id)).then(function (res) {
+      CMD_DETAIL_LOADING[id] = false;
+      if (res.data && res.data.ok && res.data.commande) {
+        CMD_DETAIL_CACHE[id] = res.data.commande;
+        render();
+      }
+    }).catch(function () { CMD_DETAIL_LOADING[id] = false; });
+  }
   function viewOrder(id) {
-    var o = findOrder(id);
+    var o = findOrder(id) || CMD_DETAIL_CACHE[id] || null;
     if (!o) {
+      if (state.authToken) fetchOrderDetail(id);
       return appBarBack("Détails de la commande", "#/commandes") +
-        '<div class="scr">' + emptyCenter("assignment", "Commande introuvable", "Cette commande est introuvable.") + "</div>";
+        '<div class="scr">' + emptyCenter("assignment", "Chargement…", "Récupération de la commande en cours.") + "</div>";
     }
     var a = artisanById(o.artisanId);
     var diag = o.typeCommande === "diagnostic_requis"
@@ -979,14 +1070,25 @@
     if (o.photos && o.photos.length) {
       photos = '<div class="gap16"></div><section class="white-block"><h2 class="h3">Photos du problème</h2>' +
         '<div class="photo-thumbs">' + o.photos.map(function (p) {
+          if (typeof p === "string" && (p.indexOf("data:image/") === 0 || p.indexOf("http") === 0)) {
+            return '<div class="photo-thumb has-img"><img src="' + esc(p) + '" alt=""></div>';
+          }
           return '<div class="photo-thumb" style="display:grid;place-items:center;background:#F5F5F5">' + mi("image", 28, "#BDBDBD") + "</div>";
         }).join("") + "</div></section>";
     }
     var waitBand = o.statut === "en_attente"
       ? '<div style="height:16px"></div><div class="wait-note">' + mi("schedule", 24, "#F39C12") +
         "<span>En attente de la confirmation de l’artisan</span></div>" : "";
+    var devisBlock = "";
+    if (Number(o.montantDevis) > 0) {
+      devisBlock = '<div class="gap16"></div><section class="white-block"><h2 class="h3">Devis reçu</h2><div style="height:12px"></div>' +
+        '<div class="kv-row"><span class="k">Montant du devis</span><span class="v" style="color:#1A3C6E;font-weight:700">' + fmtFCFA(o.montantDevis) + "</span></div>" +
+        (o.messageDevis ? '<div class="kv-row"><span class="k">Message</span><span class="v">“' + esc(o.messageDevis) + '”</span></div>' : "") +
+        (o.descriptionProbleme ? '<div class="kv-row"><span class="k">Diagnostic</span><span class="v">' + esc(o.descriptionProbleme) + "</span></div>" : "") +
+        "</section>";
+    }
     var actions = "";
-    if (API_AVAILABLE && Number(o.montant) > 0 && o.paiementStatut === "en_attente") {
+    if (Number(o.montant) > 0 && o.paiementStatut === "en_attente") {
       actions += '<button type="button" class="btn red" data-action="pay-fedapay" data-id="' + esc(o.id) + '">' + mi("payments", 20, "#fff") + "Payer avec FedaPay (bloqué en sécurité)</button>";
     }
     if (["acceptee", "en_cours", "terminee"].indexOf(o.statut) > -1 && !o.noteClient) {
@@ -1001,7 +1103,7 @@
     }
     actions += '<div style="display:flex;gap:12px">' +
       (a && a.tel ? '<a class="btn light" style="flex:1" href="tel:' + esc(String(a.tel).replace(/\s/g, "")) + '">' + mi("phone", 20, "#1A3C6E") + "Appeler</a>" : "") +
-      '<a class="btn light" style="flex:1" href="#/chat/' + encodeURIComponent(o.artisanId) + '">' + mi("chat_bubble_outline", 20, "#1A3C6E") + "Message</a></div>";
+      '<a class="btn light" style="flex:1" href="#/chat/' + encodeURIComponent((a && a.userId) || o.artisanId) + '">' + mi("chat_bubble_outline", 20, "#1A3C6E") + "Message</a></div>";
     if (!isTerminal(o)) {
       actions += '<button type="button" class="btn outline-red" data-action="cancel-order" data-id="' + esc(o.id) + '">Annuler la commande</button>';
     }
@@ -1026,7 +1128,7 @@
       '<div class="gap16"></div>' +
       '<section class="white-block"><h2 class="h3">Description</h2>' +
         '<p class="body-m" style="color:#757575;line-height:1.5;margin-top:12px">' + esc(o.description || "") + "</p></section>" +
-      photos +
+      photos + devisBlock +
       (Number(o.montant) > 0
         ? '<div class="gap16"></div><section class="white-block"><h2 class="h3">Montants</h2><div style="height:12px"></div>' +
           '<div class="kv-row"><span class="k">Montant total</span><span class="v" style="color:#1A3C6E;font-weight:700">' + fmtFCFA(o.montant) + "</span></div>" +
@@ -1086,69 +1188,42 @@
   }
 
   /* ---------- Conversations (Messagerie) & Chat ---------- */
-  function ensureChat(a) {
-    if (!state.chats[a.id]) state.chats[a.id] = { messages: [], unread: 0 };
-    return state.chats[a.id];
+  function artisanByUserId(uid) {
+    var found = null;
+    ARTISANS.forEach(function (x) { if (!found && String(x.userId || "") === String(uid)) found = x; });
+    return found;
   }
-  function chatListSorted() {
-    return Object.keys(state.chats).map(function (aid) {
-      var a = artisanById(aid); if (!a) return null;
-      var msgs = state.chats[aid].messages || [];
-      var last = msgs[msgs.length - 1] || { text: "", ts: null };
-      return { a: a, last: last, unread: state.chats[aid].unread || 0 };
-    }).filter(Boolean).sort(function (x, y) {
-      return new Date(y.last.ts || 0) - new Date(x.last.ts || 0);
-    });
+  function chatOtherName(otherId) {
+    var art = artisanByUserId(otherId);
+    if (art) return art.nom || "Artisan";
+    if (CHAT_NAMES[otherId]) return CHAT_NAMES[otherId];
+    var ord = (ARTISAN_ORDERS || []).concat(state.orders || []).filter(function (o) {
+      return String(o.clientId || "") === String(otherId);
+    })[0];
+    if (ord && ord.clientNom) return ord.clientNom;
+    var conv = (CONV_CACHE || []).filter(function (c) { return String(c.otherUserId) === String(otherId); })[0];
+    return conv ? (conv.otherUserName || "Utilisateur") : "Utilisateur";
   }
-  function viewConversations() {
-    var actions = '<button type="button" class="iconbtn" data-action="refresh-conv" aria-label="Actualiser">' + mi("refresh") + "</button>";
-    var list = chatListSorted();
-    var body;
-    if (!list.length) {
-      body = emptyCenter("chat_bubble_outline", "Aucune conversation", "Vos conversations apparaîtront ici", "", true);
-    } else {
-      body = '<div class="pad16">' + list.map(function (it) {
-        return '<a class="conv-card" data-action="conv-longpress" href="#/chat/' + encodeURIComponent(it.a.id) + '">' +
-          '<span class="ava50">' + mi("person", 28, "#1A3C6E") + "</span>" +
-          '<span style="flex:1;min-width:0">' +
-            '<span style="display:flex;align-items:center;gap:8px"><span class="conv-name" style="flex:1">' + esc(it.a.nom || "Artisan") + "</span>" +
-            '<span class="conv-time">' + fmtRelative(it.last.ts) + "</span></span>" +
-            '<span class="conv-last' + (it.unread > 0 ? " unread" : "") + '" style="display:block">' + esc(it.last.text || "Aucun message") + "</span>" +
-          "</span>" +
-          (it.unread > 0 ? '<span class="unread-badge">' + (it.unread > 99 ? "99+" : it.unread) + "</span>" : "") +
-          "</a>";
-      }).join("") + "</div>";
-    }
-    return appBarBack("Messagerie", "BACK", actions) + '<div class="scr">' + body + "</div>";
-  }
-  var AUTO_REPLIES = [
-    "Bonjour, merci pour votre message. Je suis disponible, dites-moi exactement ce qu'il vous faut.",
-    "Bonjour ! Je peux passer voir ça. Envoyez-moi quelques détails (et des photos si vous pouvez).",
-    "Merci pour votre message, je vous confirme rapidement après vérification de ma disponibilité.",
-    "Bien reçu ! Je vous propose un devis dès que j'ai vu le travail à réaliser."
-  ];
-  function artisanAutoReply(a) {
-    var chat = ensureChat(a);
-    var txt = AUTO_REPLIES[(a.id + state.chats[a.id].messages.length).length % AUTO_REPLIES.length];
-    chat.messages.push({ from: "artisan", text: txt, ts: nowISO() });
-    var onChat = location.hash === "#/chat/" + a.id;
-    if (!onChat) {
-      chat.unread = (chat.unread || 0) + 1;
-      addNotif("Nouveau message", txt, "#/chat/" + a.id, "chat_bubble_outline");
-    }
-    saveState();
-    if (onChat) render();
+  function loadMessages(otherId) {
+    return apiAuth("api/chat.php?action=messages&otherUserId=" + encodeURIComponent(otherId)).then(function (res) {
+      if (res.status === 401) { sessionExpired(); location.hash = "#/role-selection"; return; }
+      if (res.data && res.data.ok) {
+        CHAT_MSGS[otherId] = res.data.messages || [];
+        if (res.data.otherUserName) CHAT_NAMES[otherId] = res.data.otherUserName;
+        loadConversations();
+      }
+    }).catch(function () {});
   }
   function viewChat(id) {
-    var a = artisanById(id);
-    if (!a) return appBarBack("Chat", "#/conversations") + '<div class="scr">' + emptyCenter("person", "Artisan introuvable") + "</div>";
-    var chat = ensureChat(a);
-    if (chat.unread) { chat.unread = 0; saveState(); }
-    var msgs = chat.messages;
+    var otherId = String(id || "");
+    var art = artisanByUserId(otherId);
+    var name = chatOtherName(otherId);
+    var msgs = CHAT_MSGS[otherId];
+    if (!msgs) { loadMessages(otherId); msgs = []; }
     var listHTML;
     if (!msgs.length) {
       listHTML = '<div class="center-empty" style="min-height:100%">' + mi("chat_bubble_outline", 64, "#BDBDBD") +
-        "<h3>Aucun message</h3><p>Envoyez votre premier message à " + esc(a.nom || "l'artisan") + "</p></div>";
+        "<h3>Aucun message</h3><p>Envoyez votre premier message à " + esc(name) + "</p></div>";
     } else {
       listHTML = msgs.map(function (m) {
         if (m.from === "sys") return '<div class="bubble sys">' + esc(m.text) + "</div>";
@@ -1159,14 +1234,14 @@
     }
     var titleHTML = '<span style="display:flex;align-items:center;gap:12px;min-width:0">' +
       '<span style="width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,.2);display:grid;place-items:center;flex:none">' + mi("person", 20, "#fff") + "</span>" +
-      '<span style="font-size:16px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(a.nom || "Artisan") + "</span></span>";
-    var actions = '<button type="button" class="iconbtn" data-action="report-open" data-id="' + esc(a.id) + '" aria-label="Signaler un problème">' + mi("report_problem", 24, "#fff") + "</button>";
+      '<span style="font-size:16px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(name) + "</span></span>";
+    var actions = '<button type="button" class="iconbtn" data-action="report-open" data-id="' + esc(art ? art.id : "") + '" aria-label="Signaler un problème">' + mi("report_problem", 24, "#fff") + "</button>";
     return "<div style=\"display:flex;flex-direction:column;flex:1;min-height:0\">" +
       '<div class="appbar"><a class="iconbtn ab-back" href="#/conversations" aria-label="Retour">' + mi("arrow_back") + "</a>" +
       '<div class="ab-title" style="text-align:left;padding-right:8px">' + titleHTML + "</div>" +
       '<div class="ab-actions">' + actions + "</div></div>" +
       '<div class="chat-scroll" id="chat-scroll">' + listHTML + "</div>" +
-      '<form class="chat-inputbar" id="chat-form" data-artisan="' + esc(a.id) + '">' +
+      '<form class="chat-inputbar" id="chat-form" data-other="' + esc(otherId) + '">' +
         '<span class="fieldwrap"><input name="text" type="text" placeholder="Écrivez un message..." aria-label="Écrivez un message..." autocomplete="off"></span>' +
         '<button type="submit" class="chat-send" aria-label="Envoyer">' + mi("send", 22, "#fff") + "</button>" +
       "</form></div>";
@@ -1187,18 +1262,20 @@
 
   /* ---------- Notifications ---------- */
   function viewNotifications() {
+    var notifs = NOTIF_CACHE || [];
+    if (NOTIF_CACHE === null) loadNotifications();
     var actions = "";
-    if (state.notifications.some(function (n) { return !n.read; })) {
+    if (notifs.some(function (n) { return !n.read; })) {
       actions += '<button type="button" class="iconbtn" data-action="notif-read-all" aria-label="Tout marquer lu" title="Tout marquer lu">' + mi("done_all") + "</button>";
     }
-    if (state.notifications.length) {
+    if (notifs.length) {
       actions += '<button type="button" class="iconbtn" data-action="notif-delete-all-open" aria-label="Tout supprimer" title="Tout supprimer">' + mi("delete_sweep") + "</button>";
     }
     var body;
-    if (!state.notifications.length) {
+    if (!notifs.length) {
       body = emptyCenter("notifications_none", "Aucune notification", "Vos notifications apparaîtront ici", "", true);
     } else {
-      body = '<div class="pad16">' + state.notifications.map(function (n) {
+      body = '<div class="pad16">' + notifs.map(function (n) {
         return '<div class="notif-card' + (n.read ? "" : " unread") + '" data-action="notif-open" data-id="' + esc(n.id) + '" role="link" tabindex="0">' +
           '<span class="notif-ico">' + mi(n.icon || "notifications_none", 22, "#1A3C6E") + "</span>" +
           '<span style="flex:1;min-width:0"><span class="notif-title" style="display:block">' + esc(n.titre) + "</span>" +
@@ -1468,11 +1545,6 @@
       else if (pw.length < 6) { fieldErr("li-pass-err", "Le mot de passe doit contenir au moins 6 caractères"); ok = false; }
       else fieldErr("li-pass-err", "");
       if (!ok) return;
-      var user = findLoginUser(loginId, pw);
-      if (user) {
-        applyLoginUser(user, null);
-        return;
-      }
       loginWithServer(loginId, pw);
       return;
     }
@@ -1523,13 +1595,36 @@
         ville: f["reg-ville"].value, quartier: f["reg-quartier"].value,
         createdAt: nowISO()
       };
-      state.users.push(nu);
-      state.authToken = null; state.authTokenExpiresAt = null;
-      state.user = publicUser(nu);
-      state.loc = { ville: nu.ville || "", quartier: nu.quartier || "" };
-      saveState();
-      toast("Compte créé avec succès ! Bienvenue sur Mon Artisan");
-      location.hash = "#/home";
+      var regPayload = {
+        role: type === "artisan" ? "artisan" : "client",
+        nom: f["reg-nom"].value.trim(), prenom: f["reg-prenom"].value.trim(),
+        email: f["reg-email"].value.trim().toLowerCase(),
+        telephone: f["reg-tel"].value.trim(),
+        ville: f["reg-ville"].value, quartier: f["reg-quartier"].value,
+        metier: type === "artisan" ? f.metier.value.trim() : "",
+        metierCategorie: metierCat,
+        password: f["reg-pass"].value,
+        consentGiven: document.getElementById("reg-cgu").checked,
+        dataTransferConsent: document.getElementById("reg-data").checked,
+        position: state.geo ? { lat: state.geo.lat, lng: state.geo.lng } : null
+      };
+      fetch("api/auth-register.php", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(regPayload)
+      }).then(function (r) {
+        return r.json().then(function (j) { return { s: r.status, j: j }; }, function () { return { s: r.status, j: null }; });
+      }).then(function (res) {
+        if (res.j && res.j.ok && res.j.user) {
+          applyLoginUser(res.j.user, res.j.token || null, "Compte créé avec succès ! Bienvenue sur Mon Artisan");
+          return;
+        }
+        var code = res.j ? res.j.code : "";
+        if (code === "email_exists") fieldErr("reg-email-err", "Un compte existe déjà avec cet email. Connectez-vous.");
+        else if (res.s === 503 || code === "config_missing") toast("Service d’inscription temporairement indisponible. Réessayez plus tard.", "error");
+        else toast((res.j && res.j.error) || "Inscription impossible pour le moment. Réessayez plus tard.", "error");
+      }).catch(function () {
+        toast("Inscription impossible pour le moment. Réessayez plus tard.", "error");
+      });
       return;
     }
     if (id === "forgot-form") {
@@ -1538,18 +1633,34 @@
       if (!em) { fieldErr("fp-email-err", "Veuillez entrer votre email"); return; }
       if (em.indexOf("@") === -1) { fieldErr("fp-email-err", "Email invalide"); return; }
       fieldErr("fp-email-err", "");
-      var zone = document.getElementById("forgot-zone");
-      if (zone) {
-        zone.innerHTML =
-          '<div style="display:flex;flex-direction:column;align-items:center;text-align:center">' +
-          '<div style="width:120px;height:120px;border-radius:50%;background:rgba(39,174,96,.1);display:grid;place-items:center">' +
-          mi("mark_email_read", 60, "#27AE60") + "</div>" +
-          '<h2 class="h2" style="color:#27AE60;margin-top:32px">Email envoyé !</h2>' +
-          '<p class="body-m" style="margin-top:16px">Nous avons envoyé un lien de réinitialisation à</p>' +
-          '<p class="body-m" style="color:#1A3C6E;font-weight:700;margin-top:8px">' + esc(em) + "</p>" +
-          '<div style="height:24px"></div>' +
-          '<a class="btn" href="#/login">Retour à la connexion</a></div>';
-      } else { location.hash = "#/login"; }
+      fetch("api/account.php", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "forgot", email: em })
+      }).then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j }; }, function () { return { s: r.status, j: null }; }); })
+      .then(function (res) {
+        if (res.j && res.j.ok) {
+          var zone = document.getElementById("forgot-zone");
+          if (zone) {
+            zone.innerHTML =
+              '<div style="display:flex;flex-direction:column;align-items:center;text-align:center">' +
+              '<div style="width:120px;height:120px;border-radius:50%;background:rgba(39,174,96,.1);display:grid;place-items:center">' +
+              mi("mark_email_read", 60, "#27AE60") + "</div>" +
+              '<h2 class="h2" style="color:#27AE60;margin-top:32px">Email envoyé !</h2>' +
+              '<p class="body-m" style="margin-top:16px">Nous avons envoyé un lien de réinitialisation à</p>' +
+              '<p class="body-m" style="color:#1A3C6E;font-weight:700;margin-top:8px">' + esc(em) + "</p>" +
+              '<div style="height:24px"></div>' +
+              '<a class="btn" href="#/login">Retour à la connexion</a></div>';
+          } else { location.hash = "#/login"; }
+          return;
+        }
+        var msg = res.s === 503 ? "Service temporairement indisponible. Réessayez plus tard." : "Impossible d’envoyer l’email de récupération";
+        fieldErr("fp-email-err", msg);
+        toast(msg, "error");
+      }).catch(function () {
+        var msg2 = "Impossible d’envoyer l’email de récupération";
+        fieldErr("fp-email-err", msg2);
+        toast(msg2, "error");
+      });
       return;
     }
     if (id === "change-pass-form") {
@@ -1567,19 +1678,29 @@
       ok3 = fieldErr("cp-new-err", npw) && ok3;
       ok3 = fieldErr("cp-new2-err", cf["cp-new"].value !== cf["cp-new2"].value ? "Les mots de passe ne correspondent pas" : "") && ok3;
       if (!ok3) return;
-      var cu = state.users.filter(function (x) { return x.id === state.user.id; })[0];
-      if (cu) {
-        if (cu.password && cu.password !== cf.ancien.value) {
+      apiPostJson("api/account.php", {
+        action: "change-password",
+        currentPassword: cf.ancien.value,
+        newPassword: cf["cp-new"].value
+      }).then(function (res) {
+        if (res.data && res.data.ok) {
+          if (res.data.token && res.data.token.idToken) {
+            state.authToken = res.data.token.idToken;
+            state.authTokenExpiresAt = res.data.token.expiresAt || null;
+          }
+          state.user = Object.assign({}, state.user, { lastPasswordChangeAt: nowISO() });
+          saveState();
+          toast("Mot de passe modifié avec succès");
+          history.back();
+          return;
+        }
+        if (res.status === 401) {
           fieldErr("cp-old-err", "Mot de passe actuel incorrect");
           toast("Mot de passe actuel incorrect", "error");
           return;
         }
-        cu.password = cf["cp-new"].value;
-        state.user = Object.assign({}, state.user, { lastPasswordChangeAt: nowISO() });
-        saveState();
-      }
-      toast("Mot de passe modifié avec succès");
-      history.back();
+        toast((res.data && res.data.error) || "Modification impossible pour le moment", "error");
+      }).catch(function () { toast("Modification impossible pour le moment", "error"); });
       return;
     }
     if (id === "adv-search-form") {
@@ -1625,31 +1746,90 @@
       location.hash = buildSearchHash(sp);
       return;
     }
+    if (id === "artisan-devis-form") {
+      e.preventDefault();
+      var dOid = form.getAttribute("data-order");
+      var dMode = form.getAttribute("data-mode");
+      var dMontant = Number(form.elements.montantDevis.value);
+      if (!(dMontant > 0)) { toast("Montant du devis invalide", "error"); return; }
+      var dBody = { action: dMode, id: dOid, montantDevis: dMontant };
+      if (dMode === "send-devis") {
+        dBody.messageDevis = form.elements.messageDevis.value.trim();
+      } else {
+        dBody.descriptionProbleme = form.elements.descriptionProbleme.value.trim();
+        dBody.justificationMontant = form.elements.justificationMontant.value.trim();
+        if (dBody.descriptionProbleme.length < 3) { toast("Décrivez le problème constaté", "error"); return; }
+      }
+      apiPostJson("api/orders.php", dBody).then(function (res) {
+        if (res.data && res.data.ok) {
+          closeDialog();
+          toast("Devis envoyé au client");
+          loadArtisanOrders().then(function () { render(); });
+          return;
+        }
+        if (res.status === 401) { sessionExpired(); location.hash = "#/role-selection"; return; }
+        toast((res.data && res.data.error) || "Envoi du devis impossible", "error");
+      }).catch(function () { toast("Envoi du devis impossible", "error"); });
+      return;
+    }
+    if (id === "delete-account-form") {
+      e.preventDefault();
+      var pw = form.elements.password.value;
+      var cf2 = form.elements.confirmText.value.trim();
+      if (cf2 !== "SUPPRIMER") { toast("Écrivez SUPPRIMER pour confirmer", "error"); return; }
+      apiPostJson("api/account.php", { action: "delete-account", password: pw, confirmText: cf2 }).then(function (res) {
+        if (res.data && res.data.ok) {
+          closeDialog();
+          try { localStorage.removeItem(STORE_KEY); } catch (e2) {}
+          state = freshState(); saveState();
+          SERVER_DATA_UID = null; CONV_CACHE = []; CHAT_MSGS = {}; NOTIF_CACHE = null; ARTISAN_ORDERS = null;
+          toast("Compte supprimé définitivement");
+          location.hash = "#/role-selection";
+          return;
+        }
+        if (res.status === 401) { toast("Mot de passe incorrect", "error"); return; }
+        toast((res.data && res.data.error) || "Suppression impossible", "error");
+      }).catch(function () { toast("Suppression impossible", "error"); });
+      return;
+    }
     if (id === "chat-form") {
       e.preventDefault();
       var input = form.elements.text;
       var txt = input.value.trim();
       if (!txt) return;
-      var aid = form.getAttribute("data-artisan");
-      var a2 = artisanById(aid);
-      if (!a2) return;
-      var ch = ensureChat(a2);
-      ch.messages.push({ from: "me", text: txt, ts: nowISO() });
-      saveState();
-      render();
-      var sc = document.getElementById("chat-scroll");
-      if (sc) sc.scrollTop = sc.scrollHeight;
-      setTimeout(function () { artisanAutoReply(a2); }, 900);
+      var otherId = form.getAttribute("data-other") || "";
+      input.value = "";
+      apiPostJson("api/chat.php", { action: "send", otherUserId: otherId, message: txt }).then(function (res) {
+        if (res.data && res.data.ok && res.data.message) {
+          if (!CHAT_MSGS[otherId]) CHAT_MSGS[otherId] = [];
+          CHAT_MSGS[otherId].push(res.data.message);
+          render();
+          var sc = document.getElementById("chat-scroll");
+          if (sc) sc.scrollTop = sc.scrollHeight;
+          loadConversations();
+          return;
+        }
+        input.value = txt;
+        if (res.status === 401) { sessionExpired(); location.hash = "#/role-selection"; return; }
+        toast((res.data && res.data.error) || "Envoi impossible", "error");
+      }).catch(function () { input.value = txt; toast("Envoi impossible", "error"); });
       return;
     }
     if (id === "report-form") {
       e.preventDefault();
       var details = form.elements.details.value.trim();
       if (details.length < 5) { fieldErr("report-err", "Veuillez décrire le problème (5 caractères minimum)"); return; }
-      closeDialog();
-      toast("Signalement envoyé. Merci, notre équipe va examiner ce problème.");
-      var ra = artisanById(form.getAttribute("data-artisan"));
-      if (ra) addNotif("Signalement envoyé", "Problème signalé concernant " + (ra.nom || "l'artisan") + ".", "#/conversations", "report_problem");
+      apiPostJson("api/account.php", {
+        action: "report", artisanId: form.getAttribute("data-artisan"), details: details
+      }).then(function (res) {
+        if (res.data && res.data.ok) {
+          closeDialog();
+          toast("Signalement envoyé. Merci, notre équipe va examiner ce problème.");
+          return;
+        }
+        if (res.status === 401) { sessionExpired(); location.hash = "#/role-selection"; return; }
+        toast((res.data && res.data.error) || "Envoi impossible pour le moment", "error");
+      }).catch(function () { toast("Envoi impossible pour le moment", "error"); });
       return;
     }
     if (id === "profile-form") {
@@ -1663,15 +1843,23 @@
       var ville = pf["prof-ville"].value, quartier = pf["prof-quartier"].value;
       if (!ville) { fieldErr("pf-local-err", "Veuillez sélectionner votre ville"); return; }
       if (!quartier) { fieldErr("pf-local-err", "Veuillez sélectionner votre quartier"); return; }
-      state.user = Object.assign({}, state.user, {
-        nom: nom, prenom: prenom, telephone: digits(tel), ville: ville, quartier: quartier
-      });
-      var mine = state.users.filter(function (x) { return x.id === state.user.id; })[0];
-      if (mine) { mine.nom = nom; mine.prenom = prenom; mine.telephone = digits(tel); mine.ville = ville; mine.quartier = quartier; }
-      state.loc = { ville: ville, quartier: quartier };
-      saveState();
-      toast("Profil mis à jour");
-      history.back();
+      apiPostJson("api/account.php", {
+        action: "update-profile", nom: nom, prenom: prenom, telephone: tel,
+        ville: ville, quartier: quartier,
+        position: state.geo ? { lat: state.geo.lat, lng: state.geo.lng } : null
+      }).then(function (res) {
+        if (res.data && res.data.ok && res.data.user) {
+          state.user = res.data.user;
+          state.loc = { ville: ville, quartier: quartier };
+          if (state.geo) { state.geo.ville = ville; state.geo.quartier = quartier; }
+          saveState();
+          toast("Profil mis à jour");
+          history.back();
+          return;
+        }
+        if (res.status === 401) { sessionExpired(); location.hash = "#/role-selection"; return; }
+        toast((res.data && res.data.error) || "Mise à jour impossible pour le moment", "error");
+      }).catch(function () { toast("Mise à jour impossible pour le moment", "error"); });
       return;
     }
     if (id === "order-form") {
@@ -1688,27 +1876,45 @@
         toast("Veuillez sélectionner une note", "error");
         return;
       }
-      var ord = findOrder(orderId);
-      if (ord) {
-        ord.noteClient = rating;
-        ord.commentaireClient = comment;
-        var ra2 = artisanById(ord.artisanId);
-        var oldNote = ra2 && ra2.note ? ra2.note : 0;
-        var oldAvis = ra2 && ra2.avis ? ra2.avis : 0;
-        if (ra2 && API_AVAILABLE === false) {
-          ra2.note = ((oldNote * oldAvis) + rating) / (oldAvis + 1);
-          ra2.avis = oldAvis + 1;
+      apiPostJson("api/orders.php", {
+        action: "validate", id: orderId, note: rating, commentaire: comment
+      }).then(function (res) {
+        if (res.data && res.data.ok) {
+          toast("Merci pour votre avis !");
+          location.hash = "#/commandes";
+          loadRemoteOrders().then(function () { render(); });
+          return;
         }
-        saveState();
-        addNotif("✅ Merci pour votre avis", "Votre note de " + rating + "/5 a été enregistrée pour " + (ra2 ? ra2.nom : "l'artisan") + ".", "#/commandes", "star");
-      }
-      toast("Merci pour votre avis !");
-      location.hash = "#/commandes";
+        if (res.status === 401) { sessionExpired(); location.hash = "#/role-selection"; return; }
+        toast((res.data && res.data.error) || "Envoi de l’avis impossible", "error");
+      }).catch(function () { toast("Envoi de l’avis impossible", "error"); });
       return;
     }
   }
 
+  var CMD_DETAIL_CACHE = {};
+  var CMD_DETAIL_LOADING = {};
   var photoFiles = [];
+  function compressPhotoFile(f) {
+    return new Promise(function (res) {
+      var url = URL.createObjectURL(f);
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var max = 1000, w = img.naturalWidth || 1000, h = img.naturalHeight || 1000;
+          var scale = Math.min(1, max / Math.max(w, h));
+          var canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(w * scale));
+          canvas.height = Math.max(1, Math.round(h * scale));
+          canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+          res(canvas.toDataURL("image/jpeg", 0.75));
+        } catch (e) { res(null); }
+        URL.revokeObjectURL(url);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); res(null); };
+      img.src = url;
+    });
+  }
   function handlePhotosInput(e) {
     var input = e.target;
     var files = Array.prototype.slice.call(input.files || []);
@@ -1718,14 +1924,7 @@
     if (room <= 0) { toast("Maximum 3 photos par commande", "error"); input.value = ""; return; }
     var toAdd = accepted.slice(0, room);
     if (accepted.length > room) toast("Maximum 3 photos par commande", "error");
-    Promise.all(toAdd.map(function (f) {
-      return new Promise(function (res) {
-        var r = new FileReader();
-        r.onload = function () { res(r.result); };
-        r.onerror = function () { res(null); };
-        r.readAsDataURL(f);
-      });
-    })).then(function (urls) {
+    Promise.all(toAdd.map(function (f) { return compressPhotoFile(f); })).then(function (urls) {
       urls.forEach(function (u) { if (u) photoFiles.push(u); });
       refreshPhotoPreview();
     });
@@ -1772,61 +1971,43 @@
       ville: state.loc.ville || client.ville || "Cotonou",
       quartier: state.loc.quartier || client.quartier || "",
       adresse: adresse,
-      dateIntervention: date || "",
+      dateIntervention: date || new Date().toISOString().slice(0, 10),
       heureIntervention: heure || "",
       typeCommande: typeCommande,
       montant: 0,
       clientNom: ((client.prenom || "") + " " + (client.nom || "")).trim() || "Client MonArtisan",
       clientTelephone: client.telephone || "",
-      clientEmail: client.email || ""
-    };
-    if (API_AVAILABLE) {
-      fetch("api/commandes.php", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      }).then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j }; }); })
-        .then(function (res) {
-          viewEl.style.pointerEvents = "";
-          viewEl.style.opacity = "";
-          if (res.j && res.j.ok && res.j.commandeId) {
-            state.orders.unshift({
-              id: res.j.commandeId,
-              artisanId: artisanId, metier: res.j.metier || payload.titre, categorie: res.j.categorie || "",
-              description: desc, ville: payload.ville, quartier: payload.quartier,
-              adresse: adresse, date: date || "", heure: heure || "",
-              statut: "en_attente", typeCommande: typeCommande, montant: 0,
-              paiementStatut: "en_attente", createdAt: nowISO(), noteClient: 0, commentaireClient: "",
-              photos: photoFiles.slice()
-            });
-            saveState();
-            addNotif("✅ Demande envoyée", "Votre demande a été envoyée à " + (a ? a.nom : "l'artisan") + ".", "#/commandes", "assignment_turned_in");
-            showSuccessDialog(res.j.commandeId);
-          } else {
-            toast((res.j && res.j.error) || "Impossible d'envoyer la commande pour le moment. Réessayez plus tard.", "error");
-          }
-        })
-        .catch(function () {
-          viewEl.style.pointerEvents = "";
-          viewEl.style.opacity = "";
-          toast("Impossible d'envoyer la commande pour le moment. Réessayez plus tard.", "error");
-        });
-      return;
-    }
-    // Mode démo local
-    state.orders.unshift({
-      id: "cmd-" + Date.now().toString(36),
-      artisanId: artisanId, metier: a ? a.metier : "", categorie: a ? a.categorie : "",
-      description: desc, ville: payload.ville, quartier: payload.quartier,
-      adresse: adresse, date: date || "", heure: heure || "",
-      statut: "en_attente", typeCommande: typeCommande, montant: 0,
-      paiementStatut: "en_attente", createdAt: nowISO(), noteClient: 0, commentaireClient: "",
+      clientEmail: client.email || "",
+      position: state.geo ? { lat: state.geo.lat, lng: state.geo.lng } : null,
       photos: photoFiles.slice()
+    };
+    apiPostJson("api/commandes.php", payload).then(function (res) {
+      viewEl.style.pointerEvents = "";
+      viewEl.style.opacity = "";
+      var jj = res.data;
+      if (jj && jj.ok && (jj.commandeId || jj.order)) {
+        var ord = jj.order || {};
+        state.orders.unshift({
+          id: jj.commandeId || ord.id,
+          artisanId: artisanId, metier: ord.metier || payload.titre, categorie: ord.categorie || "",
+          description: desc, ville: payload.ville, quartier: payload.quartier,
+          adresse: adresse, date: ord.date || date || "", heure: ord.heure || heure || "",
+          statut: ord.statut || (typeCommande === "diagnostic_requis" ? "diagnostic_demande" : "en_attente"),
+          typeCommande: typeCommande, montant: ord.montant || 0,
+          paiementStatut: ord.paiementStatut || "en_attente", createdAt: ord.createdAt || nowISO(),
+          noteClient: 0, commentaireClient: "", photos: ord.photos || photoFiles.slice()
+        });
+        saveState();
+        showSuccessDialog(state.orders[0].id);
+        return;
+      }
+      if (res.status === 401) { sessionExpired(); location.hash = "#/role-selection"; return; }
+      toast((jj && jj.error) || "Impossible d’envoyer la commande pour le moment. Réessayez plus tard.", "error");
+    }).catch(function () {
+      viewEl.style.pointerEvents = "";
+      viewEl.style.opacity = "";
+      toast("Impossible d’envoyer la commande pour le moment. Réessayez plus tard.", "error");
     });
-    saveState();
-    addNotif("✅ Demande envoyée", "Votre demande a été envoyée à " + (a ? a.nom : "l'artisan") + ".", "#/commandes", "assignment_turned_in");
-    if (viewEl) { viewEl.style.pointerEvents = ""; viewEl.style.opacity = ""; }
-    showSuccessDialog(state.orders[0].id);
   }
 
   /* ---------- Actions (clics) ---------- */
@@ -1870,7 +2051,7 @@
       var items = "";
       items += '<button type="button" class="popup-item" data-action="m-profile">' + mi("edit", 20) + "Modifier mon profil</button>";
       items += '<button type="button" class="popup-item" data-action="m-orders">' + mi("assignment", 20) + "Mes commandes</button>";
-      if (u && u.isArtisan) items += '<button type="button" class="popup-item" data-action="m-mode">' + mi("work", 20) + "Passer en mode Artisan</button>";
+      if (isArtisanUser(u)) items += '<button type="button" class="popup-item" data-action="m-mode">' + mi("work", 20) + "Passer en mode Artisan</button>";
       items += '<button type="button" class="popup-item" data-action="m-settings">' + mi("settings", 20) + "Paramètres</button>";
       items += '<button type="button" class="popup-item" data-action="m-logout">' + mi("logout", 20) + "Déconnexion</button>";
       root.innerHTML = '<div class="popup-backdrop" data-action="menu-close"></div><div class="popup-menu" role="menu">' + items + "</div>";
@@ -1885,7 +2066,7 @@
     "m-logout": function () { clickHandlers["menu-close"](); openLogoutDialog(); },
     "m-mode": function () {
       clickHandlers["menu-close"]();
-      toast("Mode Artisan : cette version web est destinée aux clients. Son espace arrive bientôt.");
+      location.hash = "#/artisan-home";
     },
     "logout-open": function () { openLogoutDialog(); },
     "close-dialog": function () { closeDialog(); },
@@ -1908,33 +2089,30 @@
     },
     "order-finish": function (btn, e) {
       e.stopPropagation();
-      confirmDialog("Prestation terminée ?", "Confirmez-vous que l'artisan a terminé le travail ?", "Pas encore", "Oui, terminé", "order-finish-confirm", btn.getAttribute("data-id"));
+      location.hash = "#/rate/" + encodeURIComponent(btn.getAttribute("data-id"));
     },
     "order-finish-confirm": function (btn) {
-      var ord = findOrder(btn.getAttribute("data-id"));
       closeDialog();
-      if (!ord) return;
-      ord.statut = "validee";
-      if (!ord.paiementStatut || ord.paiementStatut === "en_attente") ord.paiementStatut = "debloque";
-      saveState();
-      var a = artisanById(ord.artisanId);
-      addNotif("✅ Prestation terminée", "Merci ! Votre avis compte pour " + (a ? a.nom : "l'artisan") + ".", "#/commandes", "check_circle");
-      toast("Prestation terminée. Merci de noter l'artisan !");
-      location.hash = "#/rate/" + encodeURIComponent(ord.id);
+      location.hash = "#/rate/" + encodeURIComponent(btn.getAttribute("data-id"));
     },
     "cancel-order": function (btn) {
       confirmDialog("Annuler la commande ?", "Voulez-vous vraiment annuler cette commande ?", "Non", "Oui, annuler", "cancel-order-confirm", btn.getAttribute("data-id"), true);
     },
     "cancel-order-confirm": function (btn) {
-      var ord = findOrder(btn.getAttribute("data-id"));
+      var oid = btn.getAttribute("data-id");
       closeDialog();
-      if (!ord) return;
-      ord.statut = "annulee";
-      saveState();
-      addNotif("Commande annulée", "Votre commande a été annulée.", "#/commandes", "cancel");
-      toast("Commande annulée");
-      if (location.hash.indexOf("#/commande/") === 0) location.hash = "#/commandes";
-      else render();
+      apiPostJson("api/orders.php", { action: "cancel", id: oid }).then(function (res) {
+        if (res.data && res.data.ok) {
+          toast("Commande annulée");
+          loadRemoteOrders().then(function () {
+            if (location.hash.indexOf("#/commande/") === 0) location.hash = "#/commandes";
+            else render();
+          });
+          return;
+        }
+        if (res.status === 401) { sessionExpired(); location.hash = "#/role-selection"; return; }
+        toast((res.data && res.data.error) || "Annulation impossible", "error");
+      }).catch(function () { toast("Annulation impossible", "error"); });
     },
     "call-artisan": function (btn) {
       var a = artisanById(btn.getAttribute("data-id"));
@@ -1942,7 +2120,10 @@
       if (tel) location.href = "tel:" + tel;
       else toast("Numéro de téléphone non disponible", "error");
     },
-    "chat-artisan": function (btn) { location.hash = "#/chat/" + encodeURIComponent(btn.getAttribute("data-id")); },
+    "chat-artisan": function (btn) {
+      var art = artisanById(btn.getAttribute("data-id"));
+      location.hash = "#/chat/" + encodeURIComponent((art && art.userId) || btn.getAttribute("data-id"));
+    },
     "order-artisan": function (btn) {
       location.hash = "#/commander/" + encodeURIComponent(btn.getAttribute("data-id")) + "?type=panne_connue";
     },
@@ -1987,11 +2168,32 @@
     "fav-toggle": function (btn, e) {
       e.stopPropagation();
       var id = btn.getAttribute("data-id");
-      var idx = state.favorites.indexOf(id);
-      if (idx > -1) { state.favorites.splice(idx, 1); toast("Retiré des favoris"); }
-      else { state.favorites.push(id); toast("Ajouté aux favoris"); }
+      var wasFav = state.favorites.indexOf(id) > -1;
+      if (wasFav) state.favorites = state.favorites.filter(function (x) { return x !== id; });
+      else state.favorites.push(id);
       saveState();
+      toast(wasFav ? "Retiré des favoris" : "Ajouté aux favoris");
       render();
+      apiPostJson("api/favoris.php", { action: "toggle", artisanId: id }).then(function (res) {
+        if (res.data && res.data.ok && typeof res.data.favorited === "boolean") {
+          var has = state.favorites.indexOf(id) > -1;
+          if (res.data.favorited && !has) state.favorites.push(id);
+          if (!res.data.favorited && has) state.favorites = state.favorites.filter(function (x) { return x !== id; });
+          saveState();
+          return;
+        }
+        if (res.status === 401) { sessionExpired(); location.hash = "#/role-selection"; return; }
+        // Repli : restaurer l'état précédent.
+        if (wasFav && state.favorites.indexOf(id) === -1) state.favorites.push(id);
+        if (!wasFav) state.favorites = state.favorites.filter(function (x) { return x !== id; });
+        saveState(); render();
+        toast("Favori impossible pour le moment", "error");
+      }).catch(function () {
+        if (wasFav && state.favorites.indexOf(id) === -1) state.favorites.push(id);
+        if (!wasFav) state.favorites = state.favorites.filter(function (x) { return x !== id; });
+        saveState(); render();
+        toast("Favori impossible pour le moment", "error");
+      });
     },
     "detect-position": function () {
       var inp = document.getElementById("of-adresse");
@@ -2006,7 +2208,9 @@
       photoFiles.splice(i, 1);
       refreshPhotoPreview();
     },
-    "refresh-conv": function () { render(); toast("Liste actualisée"); },
+    "refresh-conv": function () {
+      loadConversations().then(function () { render(); toast("Liste actualisée"); });
+    },
     "conv-longpress": function (el, e) {
       if (el.getAttribute("data-long") !== "1") {
         e.preventDefault();
@@ -2018,36 +2222,52 @@
     },
     "report-open": function (btn) { openReportDialog(btn.getAttribute("data-id")); },
     "notif-read-all": function () {
-      state.notifications.forEach(function (n) { n.read = true; });
-      saveState(); updateBadges(); render();
-      toast("Toutes les notifications sont marquées comme lues");
+      apiPostJson("api/notifications.php", { action: "read-all" }).then(function (res) {
+        if (res.data && res.data.ok) {
+          NOTIF_CACHE = null; loadNotifications().then(function () { render(); });
+          toast("Toutes les notifications sont marquées comme lues");
+          return;
+        }
+        toast("Action impossible", "error");
+      }).catch(function () { toast("Action impossible", "error"); });
     },
     "notif-delete-all-open": function () {
       confirmDialog("Tout supprimer ?", "Voulez-vous vraiment supprimer toutes les notifications ?", "Annuler", "Tout supprimer", "notif-delete-all", null, true);
     },
     "notif-delete-all": function () {
       closeDialog();
-      state.notifications = [];
-      saveState(); updateBadges(); render();
-      toast("Notifications supprimées");
+      apiPostJson("api/notifications.php", { action: "delete-all" }).then(function (res) {
+        if (res.data && res.data.ok) {
+          NOTIF_CACHE = [];
+          render();
+          toast("Notifications supprimées");
+          return;
+        }
+        toast("Suppression impossible", "error");
+      }).catch(function () { toast("Suppression impossible", "error"); });
     },
     "notif-delete": function (btn, e) {
       e.stopPropagation();
       var id = btn.getAttribute("data-id");
-      state.notifications = state.notifications.filter(function (n) { return n.id !== id; });
-      saveState(); updateBadges(); render();
+      NOTIF_CACHE = (NOTIF_CACHE || []).filter(function (n) { return n.id !== id; });
+      render();
+      apiPostJson("api/notifications.php", { action: "delete-one", id: id }).then(function (res) {
+        if (!(res.data && res.data.ok)) { NOTIF_CACHE = null; loadNotifications().then(function () { render(); }); }
+      }).catch(function () { NOTIF_CACHE = null; loadNotifications().then(function () { render(); }); });
     },
     "notif-open": function (el, e) {
       if (e.target.closest && e.target.closest('[data-action="notif-delete"]')) return;
       var id = el.getAttribute("data-id");
-      var n = state.notifications.filter(function (x) { return x.id === id; })[0];
+      var n = (NOTIF_CACHE || []).filter(function (x) { return x.id === id; })[0];
       if (!n) return;
-      n.read = true; saveState(); updateBadges();
-      var dest = n.lien || n.target; if (dest) { location.hash = dest; return; }
-      if (n.commandeId) {
-        if (findOrder(n.commandeId)) { location.hash = "#/commande/" + encodeURIComponent(n.commandeId); return; }
-        toast("Commande introuvable", "error"); render(); return;
+      n.read = true; render();
+      apiPostJson("api/notifications.php", { action: "read-one", id: id });
+      var dest = n.lien || n.target;
+      if (dest) {
+        if (dest.indexOf("#/chat/") === 0) loadMessages(dest.slice(7));
+        location.hash = dest; return;
       }
+      if (n.commandeId) { location.hash = "#/commande/" + encodeURIComponent(n.commandeId); return; }
       render();
     },
     "about-open": function () { openAboutDialog(); },
@@ -2064,19 +2284,31 @@
     "install-reload": function () { location.reload(); },
     "support-toast": function () { toast("Aide : support@monartisan.bj"); },
     "export-data": function () {
-      var blob = new Blob([JSON.stringify({
-        profil: state.user, commandes: state.orders, conversations: state.chats,
-        notifications: state.notifications, favoris: state.favorites, exporteLe: nowISO()
-      }, null, 2)], { type: "application/json" });
-      var url = URL.createObjectURL(blob);
-      var a = document.createElement("a");
-      a.href = url; a.download = "monartisan-mes-donnees.json";
-      document.body.appendChild(a); a.click();
-      setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 500);
-      toast("Données téléchargées");
+      if (!state.authToken) { toast("Connectez-vous pour exporter vos données", "error"); return; }
+      apiAuth("api/account.php?action=export").then(function (res) {
+        if (!(res.data && res.data.ok)) { toast("Export impossible pour le moment", "error"); return; }
+        var blob = new Blob([JSON.stringify(res.data.data, null, 2)], { type: "application/json" });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        a.href = url; a.download = "monartisan-mes-donnees.json";
+        document.body.appendChild(a); a.click();
+        setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 500);
+        toast("Données téléchargées");
+      }).catch(function () { toast("Export impossible pour le moment", "error"); });
     },
     "delete-account-open": function () {
-      confirmDialog("Supprimer mon compte ?", "Cette action efface votre profil et vos données sur cet appareil.", "Annuler", "Effacer mon compte", "delete-account-confirm", null, true);
+      openDialog(
+        '<div class="dialog" role="dialog" aria-modal="true">' +
+        '<div class="d-title"><span>Supprimer mon compte ?</span></div>' +
+        '<form id="delete-account-form"><div class="d-body">' +
+        '<p class="body-m" style="margin-bottom:12px">Cette action est <b>définitive</b> : votre compte et vos données personnelles seront supprimés.</p>' +
+        '<label class="body-m" style="font-weight:600">Votre mot de passe</label>' +
+        '<input class="input" type="password" name="password" required style="margin:8px 0 12px">' +
+        '<label class="body-m" style="font-weight:600">Écrivez « SUPPRIMER » pour confirmer</label>' +
+        '<input class="input" type="text" name="confirmText" required style="margin-top:8px">' +
+        '</div><div class="d-actions"><button type="button" class="d-cancel" data-action="close-dialog">Annuler</button>' +
+        '<button type="submit" class="d-ok" style="color:#C0392B">Supprimer définitivement</button></div></form></div>'
+      );
     },
     "delete-account-confirm": function () {
       closeDialog();
@@ -2123,7 +2355,7 @@
     },
     "logout-confirm": function () {
       closeDialog();
-      state.user = null; state.authToken = null; state.authTokenExpiresAt = null; saveState();
+      sessionExpired();
       location.hash = "#/role-selection";
     }
   };
@@ -2280,7 +2512,6 @@
   }
   function render() {
     stopCarousel();
-    simulateDemoOrders();
     var route = parseRoute(location.hash);
     var seg = route.seg;
     var html = "";
@@ -2295,6 +2526,7 @@
     else if (seg[0] === "register") { html = viewRegister((seg[1] || route.params.role) === "artisan" ? "artisan" : "client"); isAuth = true; }
     else if (seg[0] === "forgot") { html = viewForgot(); isAuth = true; }
     else if (seg[0] === "change-password") html = viewChangePassword();
+    else if (seg[0] === "artisan-home") html = viewArtisanHome();
     else if (seg[0] === "home") html = viewHome();
     else if (seg[0] === "categories" || seg[0] === "all-categories") html = viewAllCategories();
     else if (seg[0] === "categorie") html = viewCategory(seg[1], route.params);
@@ -2358,9 +2590,12 @@
   /* ---------- Démarrage ---------- */
   function init() {
     loadState();
-    seedDemoUser();
     render();
     loadRemoteArtisans();
+    if (isAuthenticated() && state.authToken) {
+      loadServerData(true);
+      if (state.geo) refreshArtisanDistances();
+    }
     /* Bannières */
     checkCookieBanner();
     if (typeof checkInstallBanner === "function") checkInstallBanner();
@@ -2473,27 +2708,90 @@
     delete c.password;
     return c;
   }
-  function findLoginUser(loginId, pw) {
-    var idf = String(loginId || "").trim().toLowerCase();
-    var d = digits(idf);
-    for (var i = 0; i < state.users.length; i++) {
-      var u = state.users[i];
-      var byEmail = !!(u.email && u.email.toLowerCase() === idf);
-      var byTel = d.length >= 8 && digits(u.telephone || "") === d;
-      if ((byEmail || byTel) && u.password === pw) return u;
-    }
-    return null;
-  }
-  function applyLoginUser(user, token) {
+  function applyLoginUser(user, token, successMsg) {
     state.user = publicUser(user);
     state.authToken = (token && token.idToken) ? token.idToken : null;
     state.authTokenExpiresAt = token ? (token.expiresAt || null) : null;
     if (user.ville || user.quartier) {
       state.loc = { ville: user.ville || "", quartier: user.quartier || "" };
     }
+    if (user.lat != null && user.lng != null && (Number(user.lat) !== 0 || Number(user.lng) !== 0)) {
+      state.geo = { lat: Number(user.lat), lng: Number(user.lng), ville: user.ville || "", quartier: user.quartier || "", ts: nowISO() };
+      refreshArtisanDistances();
+    }
     saveState();
-    toast("Connexion réussie");
-    location.hash = "#/home";
+    SERVER_DATA_UID = null;
+    toast(successMsg || "Connexion réussie");
+    var roles = user.roles || [];
+    if (roles.indexOf("artisan") > -1 && roles.indexOf("client") === -1) location.hash = "#/artisan-home";
+    else location.hash = "#/home";
+    loadServerData(true);
+  }
+  function authHeaders(extra) {
+    var h = Object.assign({}, extra || {});
+    if (state.authToken) h.Authorization = "Bearer " + state.authToken;
+    return h;
+  }
+  function apiAuth(url, opts) {
+    opts = opts || {};
+    opts.headers = authHeaders(opts.headers);
+    return fetch(url, opts).then(function (r) {
+      return r.json().then(function (d) { return { status: r.status, data: d }; },
+        function () { return { status: r.status, data: null }; });
+    });
+  }
+  function apiPostJson(url, body) {
+    return apiAuth(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  }
+  function sessionExpired() {
+    state.user = null; state.authToken = null; state.authTokenExpiresAt = null;
+    SERVER_DATA_UID = null; CONV_CACHE = []; NOTIF_CACHE = null; ARTISAN_ORDERS = null;
+    saveState();
+  }
+  function loadRemoteOrders() {
+    return apiAuth("api/orders.php?scope=client").then(function (res) {
+      if (res.status === 401) { sessionExpired(); return; }
+      if (res.data && res.data.ok) { state.orders = res.data.commandes || []; saveState(); }
+    }).catch(function () {});
+  }
+  function loadArtisanOrders() {
+    return apiAuth("api/orders.php?scope=artisan").then(function (res) {
+      if (res.status === 401) { sessionExpired(); return; }
+      if (res.data && res.data.ok) { ARTISAN_ORDERS = res.data.commandes || []; }
+    }).catch(function () {});
+  }
+  function loadFavorites() {
+    return apiAuth("api/favoris.php").then(function (res) {
+      if (res.data && res.data.ok) { state.favorites = res.data.artisanIds || []; saveState(); }
+    }).catch(function () {});
+  }
+  function loadNotifications() {
+    return apiAuth("api/notifications.php").then(function (res) {
+      if (res.status === 401) { sessionExpired(); return; }
+      if (res.data && res.data.ok) { NOTIF_CACHE = res.data.notifications || []; }
+    }).catch(function () {});
+  }
+  function loadConversations() {
+    return apiAuth("api/chat.php?action=conversations").then(function (res) {
+      if (res.status === 401) { sessionExpired(); return; }
+      if (res.data && res.data.ok) {
+        CONV_CACHE = res.data.conversations || [];
+        CONV_CACHE.forEach(function (c) { if (c.otherUserId) CHAT_NAMES[c.otherUserId] = c.otherUserName || "Utilisateur"; });
+      }
+    }).catch(function () {});
+  }
+  function loadServerData(force) {
+    if (!state.user || !state.authToken || SERVER_LOADING) return Promise.resolve();
+    var uidMark = state.user.id || "";
+    if (!force && SERVER_DATA_UID === uidMark) return Promise.resolve();
+    SERVER_LOADING = true;
+    var jobs = [loadRemoteOrders(), loadFavorites(), loadNotifications(), loadConversations()];
+    if (isArtisanUser()) jobs.push(loadArtisanOrders());
+    return Promise.all(jobs).then(function () {
+      SERVER_LOADING = false;
+      SERVER_DATA_UID = uidMark;
+      render();
+    });
   }
   // Vrais comptes de la base : le serveur vérifie le mot de passe auprès de
   // Firebase Auth (comme l'app native) puis renvoie le profil Firestore.
@@ -2537,28 +2835,16 @@
       }
     }).catch(function () {
       if (timer) clearTimeout(timer);
-      loginError("Email/téléphone ou mot de passe incorrect");
+      loginError("Service de connexion temporairement indisponible. Réessayez plus tard.");
     });
   }
   function freshState() {
     return {
-      user: null, orders: [], chats: {}, notifications: [], favorites: [],
-      loc: { ville: "", quartier: "" }, cookieChoice: null, cookieChoiceAt: null,
-      users: [], authToken: null, authTokenExpiresAt: null,
+      user: null, orders: [], favorites: [],
+      loc: { ville: "", quartier: "" }, geo: null, cookieChoice: null, cookieChoiceAt: null,
+      authToken: null, authTokenExpiresAt: null,
       installDismissedAt: 0, appInstalled: false, installPromptDismissedAt: 0
     };
-  }
-  // Compte de test local (en attendant la connexion Firestore) :
-  // test@monartisan.bj / Test@1234 — à retirer quand l'API réelle répondra.
-  function seedDemoUser() {
-    if (!state.users || !state.users.length) {
-      state.users = [{
-        id: "demo-client", role: "client", nom: "DOSSOU", prenom: "Testeur",
-        email: "test@monartisan.bj", telephone: "0197338931", password: "Test@1234",
-        metier: "", ville: "Abomey-Calavi", quartier: "Godomey", createdAt: nowISO()
-      }];
-      saveState();
-    }
   }
   function fillQuartiers(sel, ville) {
     if (!sel) return;
@@ -2610,6 +2896,22 @@
     var qs = DATA.villes[best] || [];
     return { ville: best, quartier: qs.length ? qs[0] : "" };
   }
+  function haversineKm(lat1, lng1, lat2, lng2) {
+    var R = 6371, dLat = (lat2 - lat1) * Math.PI / 180, dLng = (lng2 - lng1) * Math.PI / 180;
+    var h = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+      Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+  function refreshArtisanDistances() {
+    var g = state.geo;
+    if (!g || g.lat == null || g.lng == null) return;
+    ARTISANS.forEach(function (a) {
+      if (a.lat != null && a.lng != null) {
+        a.distanceKm = haversineKm(g.lat, g.lng, Number(a.lat), Number(a.lng));
+      }
+    });
+  }
   function geolocate(cb) {
     if (!navigator.geolocation) {
       toast("La localisation n'est pas disponible sur cet appareil.", "error");
@@ -2617,6 +2919,15 @@
     }
     navigator.geolocation.getCurrentPosition(function (pos) {
       var near = nearestVille(pos.coords.latitude, pos.coords.longitude);
+      state.geo = { lat: pos.coords.latitude, lng: pos.coords.longitude, ville: near.ville, quartier: near.quartier, ts: nowISO() };
+      saveState();
+      refreshArtisanDistances();
+      if (state.authToken) {
+        apiPostJson("api/account.php", {
+          action: "update-profile", position: { lat: pos.coords.latitude, lng: pos.coords.longitude },
+          ville: near.ville, quartier: near.quartier
+        }).catch(function () {});
+      }
       cb({ ville: near.ville, quartier: near.quartier, lat: pos.coords.latitude, lng: pos.coords.longitude });
     }, function () {
       toast("Impossible de détecter votre position. Vérifiez les autorisations de localisation.", "error");
@@ -2624,10 +2935,38 @@
   }
 
   /* ---------- Avis de l'artisan (ArtisanReviewsScreen Flutter : placeholder) ---------- */
+  var REVIEWS_CACHE = {};
+  var REVIEWS_LOADING = {};
   function viewArtisanReviews(id) {
+    var list = REVIEWS_CACHE[id] || [];
+    if (REVIEWS_CACHE[id] === undefined && !REVIEWS_LOADING[id]) {
+      REVIEWS_LOADING[id] = true;
+      fetch("api/artisans.php?reviews=" + encodeURIComponent(id)).then(function (r) { return r.json(); }).then(function (d) {
+        REVIEWS_LOADING[id] = false;
+        if (d && d.ok) { REVIEWS_CACHE[id] = d.avis || []; render(); }
+      }).catch(function () { REVIEWS_LOADING[id] = false; });
+    }
+    var stars = function (n) {
+      var out = "";
+      for (var i = 1; i <= 5; i++) out += mi("star", 16, i <= n ? "#F39C12" : "#BDBDBD");
+      return out;
+    };
+    var body;
+    if (!list.length) {
+      body = REVIEWS_CACHE[id]
+        ? emptyCenter("rate_review", "Aucun avis", "Cet artisan n’a pas encore d’avis client.")
+        : '<div class="pad16"><p class="body-m">Chargement des avis…</p></div>';
+    } else {
+      body = '<div class="pad16">' + list.map(function (r) {
+        return '<div class="cmd-card">' +
+          '<div class="cmd-row">' + stars(Number(r.note) || 0) + "<span><b>" + (Number(r.note) || 0) + "/5</b></span></div>" +
+          (r.commentaire ? '<div class="cmd-desc">' + esc(r.commentaire) + "</div>" : "") +
+          '<div class="cmd-row tight">' + mi("calendar_today", 14, "#757575") + "<span>" + fmtDateCourt(r.createdAt) + "</span></div>" +
+          "</div>";
+      }).join("") + "</div>";
+    }
     return appBarBack("Avis de l'artisan", "#/artisan/" + encodeURIComponent(id || "")) +
-      '<div class="scr" style="display:grid;place-items:center;align-content:center;min-height:50%">' +
-      '<p class="body-l center">Les avis seront affichés ici.</p></div>';
+      '<div class="scr">' + body + "</div>";
   }
 
   /* ---------- Gestionnaires complémentaires ---------- */
@@ -2652,7 +2991,7 @@
       else if (v === "orders") location.hash = "#/commandes";
       else if (v === "settings") location.hash = "#/settings";
       else if (v === "logout") openLogoutDialog();
-      else if (v === "artisan-home") toast("Mode Artisan : cette version web est destinée aux clients. Son espace arrive bientôt.");
+      else if (v === "artisan-home") location.hash = "#/artisan-home";
     },
     "open-adv-search": function () { openAdvancedSearch(); },
     "open-search-filters": function () { openSearchFilters(); },
@@ -2700,29 +3039,35 @@
       location.hash = buildSearchHash(p2);
     }
   });
+  Object.assign(clickHandlers, {
+    "artisan-accept": function (btn) {
+      ARTISAN_PENDING = { action: "accept", id: btn.getAttribute("data-id") };
+      confirmDialog("Accepter la commande ?", "Vous confirmez votre disponibilité pour cette intervention.", "Pas encore", "Accepter", "artisan-do", btn.getAttribute("data-id"));
+    },
+    "artisan-refuse": function (btn) {
+      ARTISAN_PENDING = { action: "refuse", id: btn.getAttribute("data-id") };
+      confirmDialog("Refuser la commande ?", "Le client sera informé que vous n’êtes pas disponible.", "Non", "Refuser", "artisan-do", btn.getAttribute("data-id"), true);
+    },
+    "artisan-finish": function (btn) {
+      ARTISAN_PENDING = { action: "finish", id: btn.getAttribute("data-id") };
+      confirmDialog("Terminer la prestation ?", "Le client pourra alors valider et vous noter.", "Pas encore", "Terminer", "artisan-do", btn.getAttribute("data-id"));
+    },
+    "artisan-do": function () {
+      closeDialog();
+      var pd = ARTISAN_PENDING;
+      ARTISAN_PENDING = null;
+      if (pd) artisanAction(pd.action, pd.id);
+    },
+    "artisan-start": function (btn) { artisanAction("start", btn.getAttribute("data-id")); },
+    "artisan-diag": function (btn) { artisanAction("validate-diagnostic", btn.getAttribute("data-id")); },
+    "artisan-devis": function (btn) { openArtisanDevisDialog(btn.getAttribute("data-id"), "send-devis"); },
+    "artisan-devis-post": function (btn) { openArtisanDevisDialog(btn.getAttribute("data-id"), "send-devis-post-diagnostic"); }
+  });
   document.addEventListener("click", function (e) {
     var m = document.getElementById("home-menu");
     if (m && !m.hidden && !(e.target.closest && e.target.closest(".popup-wrap"))) m.hidden = true;
   });
 
 
-  // Mode démo uniquement (API indisponible) : l'artisan "répond" après quelques
-  // secondes pour permettre de tester tout le parcours sur l'appareil.
-  // Quand l'API Firestore répond, les statuts viennent du serveur (aucune simulation).
-  function simulateDemoOrders() {
-    if (API_AVAILABLE) return;
-    var now = Date.now(), changed = false;
-    state.orders.forEach(function (o) {
-      if (o.statut === "en_attente" && o.createdAt && now - new Date(o.createdAt).getTime() > 15000) {
-        o.statut = "acceptee";
-        changed = true;
-        setTimeout(function () {
-          var a = artisanById(o.artisanId);
-          addNotif("Demande acceptée", (a ? a.nom : "L'artisan") + " a accepté votre commande et se prépare à intervenir.", "#/commande/" + o.id, "check_circle");
-        }, 400);
-      }
-    });
-    if (changed) saveState();
-  }
 
 })();
