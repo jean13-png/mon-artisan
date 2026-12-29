@@ -2153,6 +2153,9 @@
     }).then(function (m) {
       lines.push("Manifeste : " + (m.name || "?") + " | affichage " + (m.display || "?") + " | icônes " + ((m.icons || []).length));
     }).catch(function (e) { lines.push("Manifeste : ERREUR " + e); }));
+    tasks.push(fetch("./index.html").then(function (r) {
+      lines.push("URL de démarrage : HTTP " + r.status);
+    }).catch(function (e) { lines.push("URL de démarrage : ERREUR " + e); }));
     tasks.push(fetch("icons/icon-512.png").then(function (r) {
       lines.push("Icône 512 : HTTP " + r.status + " (" + (r.headers.get("content-type") || "?") + ")");
     }).catch(function (e) { lines.push("Icône 512 : ERREUR " + e); }));
