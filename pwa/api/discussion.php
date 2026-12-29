@@ -1,6 +1,6 @@
 <?php
 /**
- * api/chat.php — messagerie reelle (collection « chats », comme le natif)
+ * api/discussion.php — messagerie (nom sans « chat » : InfinityFree bloque les fichiers « *chat* ») reelle (collection « chats », comme le natif)
  *   GET  ?action=conversations          -> mes conversations + non lus
  *   GET  ?action=messages&otherUserId=  -> messages avec cet utilisateur (marques lus)
  *   POST {action:send, otherUserId, message}

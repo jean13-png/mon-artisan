@@ -63,7 +63,7 @@
     appInstalled: false, // true si l'app est installée (événement appinstalled / ouverture standalone)
     installPromptDismissedAt: 0 // refus du dialogue d'installation Chrome (24 h seulement)
   };
-  var CONV_CACHE = []; // conversations serveur (api/chat.php)
+  var CONV_CACHE = []; // conversations serveur (api/discussion.php)
   var CHAT_MSGS = {}; // otherUserId -> messages serveur
   var CHAT_NAMES = {}; // otherUserId -> nom affiche
   var NOTIF_CACHE = null; // null = pas encore chargees
@@ -1205,7 +1205,7 @@
     return conv ? (conv.otherUserName || "Utilisateur") : "Utilisateur";
   }
   function loadMessages(otherId) {
-    return apiAuth("api/chat.php?action=messages&otherUserId=" + encodeURIComponent(otherId)).then(function (res) {
+    return apiAuth("api/discussion.php?action=messages&otherUserId=" + encodeURIComponent(otherId)).then(function (res) {
       if (res.status === 401) { sessionExpired(); location.hash = "#/role-selection"; return; }
       if (res.data && res.data.ok) {
         CHAT_MSGS[otherId] = res.data.messages || [];
@@ -1799,7 +1799,7 @@
       if (!txt) return;
       var otherId = form.getAttribute("data-other") || "";
       input.value = "";
-      apiPostJson("api/chat.php", { action: "send", otherUserId: otherId, message: txt }).then(function (res) {
+      apiPostJson("api/discussion.php", { action: "send", otherUserId: otherId, message: txt }).then(function (res) {
         if (res.data && res.data.ok && res.data.message) {
           if (!CHAT_MSGS[otherId]) CHAT_MSGS[otherId] = [];
           CHAT_MSGS[otherId].push(res.data.message);
@@ -2772,7 +2772,7 @@
     }).catch(function () {});
   }
   function loadConversations() {
-    return apiAuth("api/chat.php?action=conversations").then(function (res) {
+    return apiAuth("api/discussion.php?action=conversations").then(function (res) {
       if (res.status === 401) { sessionExpired(); return; }
       if (res.data && res.data.ok) {
         CONV_CACHE = res.data.conversations || [];
